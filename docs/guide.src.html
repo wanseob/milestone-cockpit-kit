@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>The milestone cockpit: an open kit</title>
+<meta name="description" content="One served page that tells a decision-maker where a milestone stands in ten seconds: the model, a template, a live demo, a Claude Code skill and the prompts to set it up.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f4f5f2;--panel:#fbfbf9;--ink:#1c1f1d;--soft:#5b615c;--faint:#5f655f;--line:#dcdfd9;
+  --done:#2f7d4f;--done-bg:#e3f1e8;--move:#1f63b5;--move-bg:#e2ecf8;--block:#b8432f;--block-bg:#f8e6e1;
+  --you:#8f5a00;--you-bg:#fbefd6;--idle:#8a8f8a;--idle-bg:#ececea;--accent:#d9480f;
+  --sans:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#111412;--panel:#171b19;--ink:#e7ebe6;--soft:#a3aaa4;--faint:#8a918b;--line:#2a302c;
+    --done:#5cc184;--done-bg:#16291e;--move:#6fa8ef;--move-bg:#152335;--block:#f07a62;--block-bg:#331913;
+    --you:#f2b544;--you-bg:#30240c;--idle:#868c87;--idle-bg:#212522;--accent:#ff7a3d;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#111412;--panel:#171b19;--ink:#e7ebe6;--soft:#a3aaa4;--faint:#8a918b;--line:#2a302c;
+  --done:#5cc184;--done-bg:#16291e;--move:#6fa8ef;--move-bg:#152335;--block:#f07a62;--block-bg:#331913;
+  --you:#f2b544;--you-bg:#30240c;--idle:#868c87;--idle-bg:#212522;--accent:#ff7a3d;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:12px}
+body{margin:0;padding:0 16px;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans)}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible,summary:focus-visible,pre:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 0 60px;display:grid;gap:22px;grid-template-columns:minmax(0,1fr)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:20px;min-width:0}
+h2{font:600 12px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 12px}
+h3{font-size:16px;line-height:1.3;margin:0}
+p{margin:0 0 10px}
+.lead{font-size:17px;line-height:1.5;max-width:72ch}
+.soft{color:var(--soft)}
+.mono,code,kbd{font-family:var(--mono);font-variant-numeric:tabular-nums}
+code{font-size:.92em;background:var(--idle-bg);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+
+header.top{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:flex-end;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:14px}
+header.top h1{font-size:34px;line-height:1.12;letter-spacing:-.01em;margin:0;text-wrap:balance}
+header.top h1 small{display:block;font:500 12px/1.4 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+header.top .sub{color:var(--soft);margin:8px 0 0;max-width:66ch}
+.stamp{font:12px/1.6 var(--mono);color:var(--soft);text-align:right}
+@media (max-width:640px){header.top h1{font-size:26px}.stamp{text-align:left}}
+
+.btn{display:inline-flex;align-items:center;gap:6px;font:600 12px/1 var(--mono);letter-spacing:.04em;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 11px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ok{border-color:var(--done);color:var(--done)}
+.btn.small{padding:5px 8px;font-size:11px}
+
+nav.toc{display:flex;flex-wrap:wrap;gap:6px 16px;font:500 13px/1.4 var(--mono)}
+nav.toc a{text-decoration:none}
+nav.toc a:hover{text-decoration:underline}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:6px;padding:14px;background:var(--bg);min-width:0}
+.card .q{font:700 12px/1 var(--mono);color:var(--accent);letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;display:block}
+.card p{font-size:14px;color:var(--soft);margin:6px 0 0}
+.card.you{border-color:var(--you);background:var(--you-bg)}
+.card.you .q{color:var(--you)}
+
+.pill{display:inline-flex;align-items:center;gap:5px;font:600 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:4px 7px;border-radius:3px;white-space:nowrap}
+.pill.done{background:var(--done-bg);color:var(--done)}
+.pill.move{background:var(--move-bg);color:var(--move)}
+.pill.you{background:var(--you-bg);color:var(--you)}
+.pill.idle{background:var(--idle-bg);color:var(--soft)}
+.pill.block{background:var(--block-bg);color:var(--block)}
+
+.model{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.model{grid-template-columns:minmax(0,1fr)}}
+.diagram{border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:10px}
+.diagram svg{display:block;width:100%;height:auto}
+.diagram figcaption{font-size:12px;color:var(--soft);margin-top:6px}
+.dg text{font-family:var(--sans)}
+.dg .band{fill:var(--panel)}
+.dg .lcode{font:700 14px var(--mono);fill:var(--accent)}
+.dg .lname{font-weight:700;font-size:14px;fill:var(--ink)}
+.dg .lown{font-size:11.5px;fill:var(--soft)}
+.dg .track{stroke:var(--line);stroke-width:3;stroke-linecap:round}
+.dg .track.ok{stroke:var(--done)}
+.dg .rbg{fill:var(--panel);stroke:var(--line);stroke-width:4}
+.dg .ok .rbg{fill:var(--done);stroke:var(--done)}
+.dg .now .rbg{fill:var(--move-bg);stroke:color-mix(in srgb,var(--move) 35%,var(--panel))}
+.dg .you .rbg{fill:var(--you-bg);stroke:color-mix(in srgb,var(--you) 30%,var(--panel))}
+.dg .arcp{fill:none;stroke-width:4;stroke-linecap:round}
+.dg .now .arcp{stroke:var(--move)}
+.dg .you .arcp{stroke:var(--you)}
+.dg .youbg{fill:var(--you-bg)}
+.dg .glyph{font:700 10px var(--mono);fill:var(--ink);text-anchor:middle}
+.dg .ok .glyph{font-size:14px;fill:var(--panel)}
+.dg .ncode{font:700 10px var(--mono);text-anchor:end;fill:var(--soft)}
+.dg .now .ncode{fill:var(--move)}
+.dg .you .ncode{fill:var(--you)}
+.dg .ok .ncode{fill:var(--ink)}
+.dg .nl{font-size:12px;text-anchor:middle;fill:var(--ink)}
+.dg .now .nl{fill:var(--move);font-weight:600}
+.dg .you .nl{fill:var(--you);font-weight:600}
+.dg .edge{fill:none;stroke:color-mix(in srgb,var(--accent) 70%,var(--ink));stroke-width:1.7;stroke-linejoin:round}
+.dg .edge.met{stroke:var(--done);stroke-dasharray:6 3}
+.dg .edge.queue{stroke:color-mix(in srgb,var(--ink) 35%,var(--panel));stroke-width:1.3;stroke-dasharray:2 4}
+.dg .mk{fill:color-mix(in srgb,var(--accent) 70%,var(--ink))}
+.dg .mk.met{fill:var(--done)}
+.dg .mk.queue{fill:color-mix(in srgb,var(--ink) 35%,var(--panel))}
+.dg .call{font:600 10.5px var(--mono);fill:var(--accent)}
+.dg .callline{stroke:var(--accent);stroke-width:1;stroke-dasharray:2 3}
+dl.terms{margin:0;display:grid;gap:10px}
+dl.terms dt{font-weight:700;font-size:14px}
+dl.terms dd{margin:2px 0 0;font-size:14px;color:var(--soft)}
+.states{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+
+ol.rules{margin:0;padding-left:22px;display:grid;gap:8px;max-width:90ch}
+ol.rules li{padding-left:4px}
+ol.rules b{color:var(--ink)}
+ol.rules .why{color:var(--faint);font-style:italic}
+.needs{margin:0 0 16px;max-width:92ch}
+.needs ul{margin:8px 0 0;padding-left:20px;font-size:14px;color:var(--soft);display:grid;gap:4px}
+.needs p{margin:8px 0 0}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0 0;font:600 12px/1.2 var(--mono)}
+.flow span{border:1px solid var(--line);border-radius:4px;padding:7px 10px;background:var(--bg)}
+.flow i{font-style:normal;color:var(--soft)}
+
+.demobar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.demobar p{margin:0;font-size:13px;color:var(--soft)}
+.demo{display:block;width:100%;height:880px;border:2px solid var(--accent);border-radius:6px;background:var(--bg)}
+@media (max-width:640px){.demo{height:760px}}
+
+.dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px}
+.dl .card h3{font-family:var(--mono);font-size:15px}
+.dl .meta{font:12px var(--mono);color:var(--faint);margin:2px 0 0}
+.dl .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+details.view{margin-top:10px}
+details.view summary{cursor:pointer;font-size:13px;color:var(--soft)}
+details.view pre{max-height:320px;overflow:auto}
+
+ol.setup{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:12px;max-width:92ch}
+ol.setup li{counter-increment:s;position:relative;padding-left:44px;min-height:30px}
+ol.setup li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:var(--accent);color:#fff;font:700 13px/30px var(--mono);text-align:center}
+ol.setup .t{font:600 11px var(--mono);color:var(--faint);margin-left:6px;white-space:nowrap}
+ol.setup p{margin:2px 0 0;font-size:14px;color:var(--soft)}
+
+.prompts{display:grid;gap:14px}
+.prompt{border:1px solid var(--line);border-radius:6px;padding:14px;background:var(--bg);min-width:0}
+.phead{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.prompt p{font-size:14px;color:var(--soft)}
+pre{margin:0;font:12.5px/1.5 var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;color:var(--ink)}
+
+.faq details{border-top:1px solid var(--line);padding:10px 0}
+.faq details:first-of-type{border-top:0}
+.faq summary{cursor:pointer;font-weight:600}
+.faq details p{margin:8px 0 0;color:var(--soft);font-size:14px;max-width:85ch}
+
+.notice{border:1px solid var(--block);background:var(--block-bg);color:var(--block);border-radius:6px;padding:10px 14px;font-size:14px}
+footer{font-size:12px;color:var(--faint);display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:space-between}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1><small>Open kit · milestone cockpit</small>One page that says where a milestone stands, in ten seconds</h1>
+      <p class="sub">The cockpit is a single served HTML page a milestone lead keeps for a decision-maker. This kit has its model, a working template, a live demo with made-up data, a Claude Code skill with a data check, and the prompts to set it up in your own repository.</p>
+    </div>
+    <div class="stamp">
+      <div>MIT licence</div>
+      <div>sample data is fictional</div>
+      <button type="button" class="btn small" data-action="theme">Theme: auto</button>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="On this page">
+    <a href="#what">What it is</a><a href="#model">The model</a><a href="#words">Words we use</a><a href="#rules">The rules</a><a href="#demo">Live demo</a>
+    <a href="#download">Download</a><a href="#setup">Set up</a><a href="#prompts">Prompts</a><a href="#faq">FAQ</a>
+  </nav>
+
+  <div id="notice" hidden></div>
+
+  <section id="what" aria-labelledby="h-what">
+    <h2 id="h-what">What the cockpit is</h2>
+    <p class="lead">A decision-maker reads it between other work. So it answers three questions, in this order, in under ten seconds. Everything else on the page exists to make those three answers true.</p>
+    <div class="cards">
+      <div class="card"><span class="q">1 · Where are we?</span><b>A swimlane map of every lane's steps</b><p>Each team's stream of work is a row; each step is a dot with a progress ring; arrows show what must finish first. Gauges on top give the totals.</p></div>
+      <div class="card"><span class="q">2 · What is moving now?</span><b>Blue, pulsing steps and a short list</b><p>"Moving now" names the 8-12 things that are in motion or just finished, who owns each, and what comes next.</p></div>
+      <div class="card you"><span class="q">3 · What needs my OK?</span><b>One amber band, nothing else amber</b><p>Every decision waiting on the reader, named as the exact thing to say yes to: "Approve the store listing copy", never "decision needed".</p></div>
+    </div>
+    <p class="soft" style="margin-top:14px;font-size:14px">It is a working page, not a press release: it is rebuilt often, every claim on it points to a source, and it never claims more than the sources show. The lead owns its truth; teams build; the page shows.</p>
+  </section>
+
+  <section id="model" aria-labelledby="h-model">
+    <h2 id="h-model">The model</h2>
+    <div class="model">
+      <figure class="diagram" style="margin:0">
+        <svg class="dg" viewBox="0 0 560 250" role="img" aria-label="Two sample lanes. API: A1 done, A2 moving with 2 of 4 steps. Payments: P1 done, P2 needs your OK with 1 of 4 steps. An arrow from A2 to P2 means A2 must finish first.">
+          <defs>
+            <marker id="dgm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path class="mk" d="M0,1 L10,5 L0,9 z"/></marker>
+          </defs>
+          <rect class="band" x="0" y="122" width="560" height="104" rx="6"/>
+          <text x="10" y="44"><tspan class="lcode">A</tspan><tspan class="lname" dx="6">API</tspan></text>
+          <text class="lown" x="10" y="62">API team</text>
+          <text x="10" y="156"><tspan class="lcode">P</tspan><tspan class="lname" dx="6">Payments</tspan></text>
+          <text class="lown" x="10" y="174">Payments team</text>
+          <line class="track ok" x1="190" y1="40" x2="290" y2="40"/>
+          <line class="track" x1="190" y1="152" x2="390" y2="152"/>
+          <path class="edge" d="M290,92 V104 Q290,110 296,110 H384 Q390,110 390,116 V134" marker-end="url(#dgm)"/>
+          <g class="ok"><circle class="rbg" cx="190" cy="40" r="15"/><text class="glyph" x="190" y="45">✓</text><text class="ncode" x="171" y="28">A1</text><text class="nl" x="190" y="74">Auth v2</text></g>
+          <g class="now"><circle class="rbg" cx="290" cy="40" r="15"/><circle class="arcp" cx="290" cy="40" r="15" stroke-dasharray="47.1 94.2" transform="rotate(-90 290 40)"/><text class="glyph" x="290" y="43.5">2/4</text><text class="ncode" x="271" y="28">A2</text><text class="nl" x="290" y="74">Rate limits</text></g>
+          <g class="ok"><circle class="rbg" cx="190" cy="152" r="15"/><text class="glyph" x="190" y="157">✓</text><text class="ncode" x="171" y="140">P1</text><text class="nl" x="190" y="186">Sandbox keys</text></g>
+          <rect class="youbg" x="343" y="129" width="94" height="88" rx="6"/>
+          <g class="you"><circle class="rbg" cx="390" cy="152" r="15"/><circle class="arcp" cx="390" cy="152" r="15" stroke-dasharray="23.6 94.2" transform="rotate(-90 390 152)"/><text class="glyph" x="390" y="155.5">1/4</text><text class="ncode" x="371" y="140">P2</text><text class="nl" x="390" y="186">First live</text><text class="nl" x="390" y="200">charge</text></g>
+          <line class="callline" x1="306" y1="40" x2="452" y2="40"/><text class="call" x="456" y="44">ring = 2 of 4</text>
+          <line class="callline" x1="350" y1="110" x2="452" y2="84"/><text class="call" x="456" y="88">must finish</text><text class="call" x="456" y="101">first</text>
+          <line class="callline" x1="437" y1="160" x2="452" y2="160"/><text class="call" x="456" y="164">needs your</text><text class="call" x="456" y="177">OK</text>
+          <text class="call" x="190" y="244" text-anchor="middle">col 0</text><text class="call" x="290" y="244" text-anchor="middle">col 1</text><text class="call" x="390" y="244" text-anchor="middle">col 2</text>
+        </svg>
+        <figcaption>Columns are the order of work, never dates: P2 sits to the right of A2 because it waits on it.</figcaption>
+      </figure>
+      <dl class="terms">
+        <dt>Lanes</dt><dd>One row per stream of work (API, Web app, Payments, QA ...), each with an owner team, a one-line status and four short ETA lines, every date marked "est.".</dd>
+        <dt>Steps with codes</dt><dd>Each dot is a step, coded lane letter + number (A1, P3). People talk in codes, so codes are never renumbered; a new step takes the next number.</dd>
+        <dt>Dependencies</dt><dd>A solid arrow means "must finish first", read off the board's native blocked-by links. A dotted arrow is queue order for a shared slot (one environment, one reviewer), not a dependency. Click a dot and its arrows light up: orange for what it waits on, blue for what it unblocks.</dd>
+        <dt>Owners</dt><dd>Every lane and step names the team in charge; a "Who is in charge" table shows each team's progress, what it is moving and what waits on the reader.</dd>
+        <dt>Progress rings</dt><dd>Each step has its own list of sub-steps (its sub-issues), each with a source (issue, PR, run, log line). The ring is done / total; click a dot for the list.</dd>
+        <dt>Needs your OK</dt><dd>Steps waiting on the decision-maker sit on an amber card and are repeated in the amber band at the top. Amber means that and only that.</dd>
+      </dl>
+    </div>
+    <div class="states" aria-label="States">
+      <span class="pill done">✓ done</span><span class="pill move">moving now</span><span class="pill you">needs your OK</span><span class="pill idle">next</span><span class="pill block">! stopped</span>
+    </div>
+  </section>
+
+  <section id="words" aria-labelledby="h-words">
+    <h2 id="h-words">Words we use</h2>
+    <dl class="terms">
+      <dt>Lead</dt><dd>The person or team who keeps the page true; usually the milestone's lead.</dd>
+      <dt>Decision-maker</dt><dd>The one reader the page is for. "Needs your OK" means it waits on their yes.</dd>
+      <dt>The board</dt><dd>The issue tracker holding the milestone's issues (GitHub Issues in this kit).</dd>
+      <dt>Native fields</dt><dd>The tracker's own relationship fields (blocked-by, sub-issue and parent, labels, milestone), not words in an issue body.</dd>
+      <dt>A read</dt><dd>A value someone actually looked up, with when and where: "CI run 7, read 14:02 UTC".</dd>
+      <dt>Receipt</dt><dd>A link to the proof that something is done: a merged PR, a CI run, a test report, or a team's written "done, and how we verified it".</dd>
+      <dt>Adversarial verifier</dt><dd>A second agent told to break a proposed change against the same sources, not to agree with it.</dd>
+      <dt>Render check</dt><dd>Opening the page in a real (headless) browser to confirm it draws correctly at wide and phone widths.</dd>
+      <dt>Structural change</dt><dd>Anything beyond data values: a new lane, a new section, a template edit. Back the page up first.</dd>
+    </dl>
+  </section>
+
+  <section id="rules" aria-labelledby="h-rules">
+    <h2 id="h-rules">The rules that make it trustworthy</h2>
+    <ol class="rules">
+      <li><b>Only three sources.</b> The issue board (with native blocked-by and sub-issue links), the append-only log, and each team's own receipt. Not memory, not "probably done by now". <span class="why">Why: anything else cannot be checked by the reader.</span></li>
+      <li><b>Every number from a read.</b> A count, time or percentage on the page is one somebody actually read, and it says what it is. <span class="why">Why: one wrong number and the reader stops trusting every number.</span></li>
+      <li><b>Every step carries a source.</b> No source, no step. <span class="why">Why: anyone can check any claim in one click.</span></li>
+      <li><b>Estimates are labelled and never schedule anything.</b> "est. 03-10..12", "(low)", or "not estimable yet". An ETA is never earlier than what it waits on. <span class="why">Why: an unlabelled date gets read as a promise.</span></li>
+      <li><b>Dependency order, not dates.</b> A step starts the moment its predecessors finish; columns are slots in that order. <span class="why">Why: calendar slots hide idle days.</span></li>
+      <li><b>Stamp from the real clock.</b> The "as of" time comes from the system clock, never typed by hand. <span class="why">Why: AI agents invent plausible times, and a stale page that looks fresh misleads.</span></li>
+      <li><b>Never invent a step, never drop a done one.</b> The check script compares with the last committed page and refuses a dropped done step, so every set-up and refresh ends with a commit. Dropped work is marked descoped, not deleted. <span class="why">Why: finished work silently vanishing is the commonest way a summary lies.</span></li>
+      <li><b>Plain words.</b> "First live charge", "needs your OK". No internal ids, hashes or jargon in labels. <span class="why">Why: the reader is not an engineer and reads between other work.</span></li>
+      <li><b>Amber means "needs your OK" and nothing else.</b> <span class="why">Why: if amber means two things the reader stops trusting it.</span></li>
+      <li><b>Nothing private.</b> A mechanical check blocks secrets, account ids, long numbers, IP addresses and emails before anything is published; add your own customer names and internal domains. <span class="why">Why: the page gets forwarded.</span></li>
+      <li><b>Name the point of no return.</b> For a risky run (a migration, a release), the note says which steps change nothing and which step first changes something that cannot be undone. <span class="why">Why: the reader needs to know when an OK stops being reversible.</span></li>
+      <li><b>Few accurate changes beat many.</b> <span class="why">Why: every change is a claim someone must be able to check.</span></li>
+    </ol>
+    <div class="flow" aria-label="The refresh loop">
+      <span>log + board since last stamp</span><i>→</i><span>propose (one agent per lane group)</span><i>→</i><span>adversarial verify</span><i>→</i><span>apply to the page's data</span><i>→</i><span>check + stamp</span><i>→</i><span>commit</span><i>→</i><span>spot-check 2 sources</span>
+    </div>
+  </section>
+
+  <section id="demo" aria-labelledby="h-demo">
+    <h2 id="h-demo">Live demo</h2>
+    <div class="demobar">
+      <p>The real template, running on fictional data ("Mobile app 2.0 launch"). Click any dot; try a narrow window; switch the theme.</p>
+      <button type="button" class="btn" data-action="fullscreen">Open the demo in a new tab ↗</button>
+    </div>
+    <iframe class="demo" id="demo-frame" title="Cockpit template live demo with fictional data" loading="lazy"></iframe>
+  </section>
+
+  <section id="download" aria-labelledby="h-download">
+    <h2 id="h-download">Download the kit</h2>
+    <p class="soft" style="font-size:14px">Four plain files, the same as in the repository. Nothing to build, no framework.</p>
+    <div class="dl">
+      <div class="card">
+        <h3>cockpit-template.html</h3><p class="meta">@@SIZE_TPL@@ · skills/cockpit/ · goes in .claude/skills/cockpit/; becomes docs/cockpit/index.html</p>
+        <p>The page itself, one self-contained HTML file. All data sits in one data section at the end of the file; plain JS draws the map, panel, lists and tables. The data format is documented at the top.</p>
+        <div class="acts"><button type="button" class="btn primary" data-dl="tpl">Download</button><button type="button" class="btn" data-copyfile="tpl">Copy</button></div>
+        <details class="view" data-view="tpl"><summary>View the file</summary><pre tabindex="0"></pre></details>
+      </div>
+      <div class="card">
+        <h3>SKILL.md</h3><p class="meta">@@SIZE_SKILL@@ · skills/cockpit/ · goes in .claude/skills/cockpit/</p>
+        <p>The Claude Code skill: the data model, how to read the board, writing rules, design rules, the refresh procedure and the checks.</p>
+        <div class="acts"><button type="button" class="btn primary" data-dl="skill">Download</button><button type="button" class="btn" data-copyfile="skill">Copy</button></div>
+        <details class="view" data-view="skill"><summary>View the file</summary><pre tabindex="0"></pre></details>
+      </div>
+      <div class="card">
+        <h3>check.py</h3><p class="meta">@@SIZE_CHECK@@ · skills/cockpit/ · goes in .claude/skills/cockpit/</p>
+        <p>The data check: blocks private data, leftover sample data, broken states, left-pointing arrows, dependency cycles, and any done step dropped since the last commit. Python 3, no packages.</p>
+        <div class="acts"><button type="button" class="btn primary" data-dl="check">Download</button><button type="button" class="btn" data-copyfile="check">Copy</button></div>
+        <details class="view" data-view="check"><summary>View the file</summary><pre tabindex="0"></pre></details>
+      </div>
+      <div class="card">
+        <h3>PROMPTS.md</h3><p class="meta">@@SIZE_PROMPTS@@ · copy-paste prompts</p>
+        <p>Six prompts for Claude Code: set up, refresh, render check, add a lane or step, a ten-second status, and log an event. They are also below, each with a Copy button.</p>
+        <div class="acts"><button type="button" class="btn primary" data-dl="prompts">Download</button><button type="button" class="btn" data-copyfile="prompts">Copy</button></div>
+        <details class="view" data-view="prompts"><summary>View the file</summary><pre tabindex="0"></pre></details>
+      </div>
+    </div>
+    <p class="soft" style="font-size:13px;margin-top:12px">If Download does nothing (some hosts block downloads from embedded pages), use Copy and paste into a new file of the same name, or take the files from the repository.</p>
+  </section>
+
+  <section id="setup" aria-labelledby="h-setup">
+    <h2 id="h-setup">Set it up in your repository (about 15 minutes; about an hour the first time if your board has no "blocked by" links)</h2>
+    <div class="card needs">
+      <h3>What you need</h3>
+      <ul>
+        <li>A GitHub repository whose <b>Issues</b> hold the work, with a <b>milestone</b> for it.</li>
+        <li>The <b>gh CLI 2.94.0 or newer</b> (<code>gh --version</code>; older releases cannot read sub-issues and blocked-by links), signed in with read access to the repo: <code>gh auth login</code>, then <code>gh auth status</code>.</li>
+        <li><b>Python 3</b> (the data check and a local server).</li>
+        <li><b>Claude Code</b>. Restart it after adding the skill so it is picked up.</li>
+        <li>For the render check, <b>Playwright</b>, one of: the MCP server, <code>claude mcp add playwright -- npx @playwright/mcp@latest</code>; or the library, <code>npm i -D playwright &amp;&amp; npx playwright install chromium</code>.</li>
+      </ul>
+      <p class="soft" style="font-size:14px">Board not on GitHub (Jira, Linear ...)? Replace step 2 of prompt (a) with your tracker's export (issues, state, parent and child, blocked-by, labels). The rest is unchanged.</p>
+    </div>
+    <ol class="setup">
+      <li><b>Copy the files into your repository</b><span class="t">1 min</span><p>Put <code>SKILL.md</code>, <code>check.py</code> and <code>cockpit-template.html</code> in <code>.claude/skills/cockpit/</code>, and copy <code>cockpit-template.html</code> to <code>docs/cockpit/index.html</code> (prompt (a) does this if you skip it; no need to commit it yet, prompt (a) commits at the end). Restart Claude Code. Keep <code>PROMPTS.md</code> handy.</p></li>
+      <li><b>Prepare the board</b><span class="t">2-5 min</span><p>Make sure the milestone exists and its issues are in it. Create the two labels once: <code>gh label create needs-decision</code> (an issue waiting on the decision-maker; it becomes an amber ask) and <code>gh label create blocked-external</code> (a stopped one). Dependencies use the board's native links, not prose: on an issue page, the sidebar's <b>Relationships</b> section marks it <b>blocked by</b> another issue, and the <b>Add sub-issue</b> button under the description adds sub-issues (or <code>gh issue edit 123 --add-blocked-by 200</code>, <code>gh issue edit 100 --add-sub-issue 123</code>). Where links are missing, prompt (a) asks you for the order of work and logs each answer as the arrow's source.</p></li>
+      <li><b>Run prompt (a), Set up</b><span class="t">5-10 min, more if unlinked</span><p>Open Claude Code in the repository, paste the prompt, fill in the milestone name, repository, the decision-maker's time zone, your two labels and where teams come from. It proposes the lanes first: confirm or adjust them. It fills <code>docs/cockpit/</code> with the page's data, the log and the check script, replaces every sample value (the check refuses any left over), and ends with a commit.</p></li>
+      <li><b>Open the page</b><span class="t">1 min</span><p>The prompt serves <code>docs/cockpit/</code> locally and gives you the address. Click a few dots; read the "Needs your OK" band.</p></li>
+      <li><b>Run prompt (c), Render check</b><span class="t">2 min</span><p>Wide and phone widths, console errors, no sideways scroll, two dots clicked. Fix anything it reports.</p></li>
+      <li><b>Share it with your decision-maker</b><span class="t">5 min once</span><p>The page is one file and it is your internal plan. Let them open <code>docs/cockpit/index.html</code> from the repository (raw file or a checkout), or put it on an internal static host behind your company sign-in. GitHub Pages can be access-controlled <b>only on GitHub Enterprise Cloud</b>; on Free, Pro and Team, a Pages site is public on the internet even when the repository is private. If your repository already publishes Pages from <code>/docs</code>, the cockpit is published with it.</p></li>
+      <li><b>Keep it true</b><span class="t">ongoing</span><p>The lead or any team member logs each event the moment it happens (a step done, a stop, a decision needed, an order of work agreed): prompt (f) adds the line to <code>docs/cockpit/log.md</code>. Run prompt (b) before each meeting with the decision-maker and whenever a step they care about changes; it ends with a commit, because the check compares against the last commit. Prompt (e) gives the ten-second status.</p></li>
+    </ol>
+  </section>
+
+  <section id="prompts" aria-labelledby="h-prompts">
+    <h2 id="h-prompts">The prompts</h2>
+    <p class="soft" style="font-size:14px">Paste into Claude Code in your repository. Replace everything in &lt;ANGLE BRACKETS&gt;.</p>
+    <div class="prompts">
+@@PROMPTS@@
+    </div>
+  </section>
+
+  <section id="faq" class="faq" aria-labelledby="h-faq">
+    <h2 id="h-faq">FAQ</h2>
+    <details><summary>Do we need a framework, a build step or a server?</summary><p>No. The page is one HTML file; open it from any static host. The only external load is the IBM Plex fonts; for an offline or private page, delete the three font links in the page's head and the fallback fonts take over. Locally, <code>python3 -m http.server</code> is enough.</p></details>
+    <details><summary>Where does the data come from?</summary><p>Only three places: the issue board (including its native relationship fields), the lead's append-only log, and each team's own receipt. The set-up prompt reads the board with the gh CLI; the refresh prompt reads what changed since the last stamp.</p></details>
+    <details><summary>Our board has no "blocked by" links yet. Can we still start?</summary><p>Yes, but the map is only as true as the board. Prompt (a) lists unlinked issues and asks you for the order of work; each answer becomes an "X after Y" line in the log, cited as the arrow's source. Add the native links as you go: the issue sidebar's Relationships section, or <code>gh issue edit &lt;N&gt; --add-blocked-by &lt;M&gt;</code>. Never draw an arrow nobody can point to.</p></details>
+    <details><summary>What happens to sub-issues, outside blockers and loops?</summary><p>A sub-issue is a step inside its parent's dot, never a dot of its own, even when it sits in the milestone too. A "blocked by" link to a sub-issue attaches to its parent's dot. A blocker outside the milestone draws no arrow; the step says "waits on outside" and the dot shows as stopped while that blocker is open. A loop of "blocked by" links is reported to you to fix; the check refuses it.</p></details>
+    <details><summary>Our repository has no team labels. Who owns what?</summary><p>Prompt (a) proposes owners from the assignees and asks you once. Your answer is recorded in the page's owners list and in the log, and reused on every refresh.</p></details>
+    <details><summary>Our board is not on GitHub. Does this still work?</summary><p>Yes. Only the reading step changes: give prompt (a) your tracker's export (issues, state, parent and child, blocked-by, labels) instead of the gh command. The page, the rules, the check and the other prompts are the same.</p></details>
+    <details><summary>What about work that gets dropped, or an issue that is reopened?</summary><p>Dropped work (closed as not planned or duplicate, or moved out of the milestone) keeps its dot and code, marked descoped; it shows faded and leaves every count. A sub-issue closed as not planned leaves its step list, so the ring can still complete. A reopened issue keeps its done step and gains a new "Fix after reopen" step. The check refuses a removed code or a dropped done step.</p></details>
+    <details><summary>Why columns instead of dates?</summary><p>Because work starts when its predecessors finish, not on a calendar day. Columns show the order of work; dates appear only as labelled estimates, so nobody mistakes an estimate for a schedule.</p></details>
+    <details><summary>Why an adversarial verifier on every refresh?</summary><p>An agent summarising progress tends to round up ("almost done" becomes "done"). A second agent, told to break the proposal against the same sources, removes unsourced claims and reverts state changes without a receipt. It is cheap and it is what keeps the page believable.</p></details>
+    <details><summary>Why commit after every refresh?</summary><p>The check compares the page with the last committed version to refuse a dropped done step or a removed code. If refreshes pile up uncommitted, it compares against an old version and the guarantee quietly weakens. Prompts (a), (b) and (d) end with the commit.</p></details>
+    <details><summary>Can we change the look?</summary><p>Yes: every colour is a token on <code>:root</code>, with a dark set. Keep amber reserved for "needs your OK", keep state readable without colour (ticks, "!", "2/5"), and keep the phone stepper below 900 px. The skill lists each design rule with the reason for it.</p></details>
+    <details><summary>How big can one cockpit get?</summary><p>It reads well up to about 8 lanes of about 10 steps each. Beyond that, split the milestone; a cockpit is for one decision-maker and one milestone.</p></details>
+    <details><summary>Is it safe to publish?</summary><p>The data check blocks secrets, account ids, long numbers, IP addresses and emails; extend its list with your own internal domains and customer names. Publish only after it prints OK. Even then the page is your internal plan: keep it in the repository or on an internal host behind your sign-in. GitHub Pages is access-controlled only on GitHub Enterprise Cloud; on Free, Pro and Team plans a Pages site is public even when the repository is private. Never put the page on public hosting unless the plan itself is public.</p></details>
+    <details><summary>Do we need Claude Code?</summary><p>No. You can edit the page's data by hand and run <code>python3 docs/cockpit/check.py</code>. The prompts make refreshes fast and checked: parallel proposals, an adversarial verifier, the data check and a render check.</p></details>
+  </section>
+
+  <footer>
+    <span>milestone-cockpit-kit · MIT licence. Sample data is fictional.</span>
+    <span>The page and its files work offline once downloaded.</span>
+  </footer>
+</div>
+
+@@BLOCK_TPL@@
+@@BLOCK_SKILL@@
+@@BLOCK_CHECK@@
+@@BLOCK_PROMPTS@@
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const cache = {};
+
+  function source(key) {
+    if (cache[key] != null) return cache[key];
+    const el = $('src-' + key);
+    const text = el.textContent.replace(/<\\\/(script)/gi, '</$1').replace(/<\\!--/g, '<' + '!--');
+    if (text.length !== Number(el.getAttribute('data-len'))) {
+      const n = $('notice');
+      n.hidden = false;
+      n.className = 'notice';
+      n.textContent = 'The embedded copy of ' + el.getAttribute('data-name') + ' did not round-trip exactly. Please take the file from the repository instead.';
+    }
+    cache[key] = text;
+    return text;
+  }
+
+  function meta(key) {
+    const el = $('src-' + key);
+    return { name: el.getAttribute('data-name'), mime: el.getAttribute('data-mime') };
+  }
+
+  function flash(btn, label) {
+    const old = btn.getAttribute('data-label') || btn.textContent;
+    btn.setAttribute('data-label', old);
+    btn.textContent = label;
+    btn.classList.add('ok');
+    setTimeout(() => { btn.textContent = old; btn.classList.remove('ok'); }, 1800);
+  }
+
+  function selectAll(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    el.focus();
+  }
+
+  function execCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  function copy(text, btn, fallbackEl) {
+    const manual = () => {
+      if (fallbackEl) {
+        const d = fallbackEl.closest('details');
+        if (d) d.open = true;
+        selectAll(fallbackEl);
+      }
+      flash(btn, 'Selected: press Ctrl/Cmd+C');
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (ok || execCopy(text)) flash(btn, 'Copied ✓'); else manual();
+      };
+      navigator.clipboard.writeText(text).then(() => done(true), () => done(false));
+      setTimeout(() => done(false), 1500);
+    } else if (execCopy(text)) {
+      flash(btn, 'Copied ✓');
+    } else {
+      manual();
+    }
+  }
+
+  function fillView(key) {
+    const d = document.querySelector('details[data-view="' + key + '"]');
+    const pre = d.querySelector('pre');
+    if (!pre.textContent) pre.textContent = source(key);
+    return d;
+  }
+
+  function download(key, btn) {
+    const m = meta(key);
+    const url = URL.createObjectURL(new Blob([source(key)], { type: m.mime + ';charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = m.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    flash(btn, 'Downloaded ✓');
+  }
+
+  function openDemo() {
+    const url = URL.createObjectURL(new Blob([source('tpl')], { type: 'text/html;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  function applyThemeToDemo() {
+    const frame = $('demo-frame');
+    const doc = frame.contentDocument;
+    if (!doc || !doc.documentElement) return;
+    const t = document.documentElement.getAttribute('data-theme');
+    if (t) doc.documentElement.setAttribute('data-theme', t); else doc.documentElement.removeAttribute('data-theme');
+  }
+
+  function cycleTheme(btn) {
+    const root = document.documentElement;
+    const cur = root.getAttribute('data-theme') || 'auto';
+    const next = { auto: 'dark', dark: 'light', light: 'auto' }[cur];
+    if (next === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', next);
+    btn.textContent = 'Theme: ' + next;
+    applyThemeToDemo();
+  }
+
+  function onClick(ev) {
+    const t = ev.target;
+    if (!(t instanceof Element)) return;
+    const b = t.closest('button');
+    if (!b) return;
+    if (b.getAttribute('data-action') === 'theme') { cycleTheme(b); return; }
+    if (b.getAttribute('data-action') === 'fullscreen') { openDemo(); return; }
+    if (b.hasAttribute('data-dl')) { download(b.getAttribute('data-dl'), b); return; }
+    if (b.hasAttribute('data-copyfile')) {
+      const key = b.getAttribute('data-copyfile');
+      const d = fillView(key);
+      copy(source(key), b, d.querySelector('pre'));
+      return;
+    }
+    if (b.hasAttribute('data-copy')) {
+      const pre = $(b.getAttribute('data-copy'));
+      copy(pre.textContent, b, pre);
+    }
+  }
+
+  function init() {
+    document.addEventListener('click', onClick);
+    document.querySelectorAll('details.view').forEach((d) => {
+      d.addEventListener('toggle', () => { if (d.open) fillView(d.getAttribute('data-view')); });
+    });
+    const frame = $('demo-frame');
+    frame.addEventListener('load', applyThemeToDemo);
+    frame.srcdoc = source('tpl');
+    source('skill');
+    source('check');
+    source('prompts');
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>

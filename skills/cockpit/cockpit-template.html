@@ -1,0 +1,1342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Milestone cockpit</title>
+<!--
+  MILESTONE COCKPIT TEMPLATE (one self-contained file, no build step, no framework)
+  From milestone-cockpit-kit (MIT licence). Sample data is fictional.
+
+  HOW IT WORKS
+  All data lives in ONE data block (JSON) near the end of this file: the script element
+  with id "cockpit-data". Plain JS below it renders every section client-side.
+  To make your own cockpit: copy this file, replace the JSON, serve the file.
+  Never edit the rendered sections by hand; change the data instead.
+
+  DATA SCHEMA (every string is plain text; HTML is escaped when rendered)
+  {
+    "milestone": {
+      "title":       "Mobile app 2.0 launch",
+      "subtitle":    "one line: what the milestone delivers",
+      "asOf":        "Mon 2025-03-03 · 14:20 UTC (15:20 local)",   // from the real clock, never typed ahead
+      "preparedBy":  "Release lead",
+      optional: "kicker" (small caps line above the title), "sources" (where facts come from),
+                "refreshedAt" (ISO UTC time of the last refresh, read by the refresh prompt),
+                "showSources" (default true: list step sources in the detail panel),
+                "footer" (conventions line)
+    },
+    "gauges": [ { "label", "value", "max", "note" } ],
+        // 4 to 6 numbers at a glance. "max" optional ("41 / 169").
+        // optional "tone": "done" | "move" | "you" | "block" (colour of the gauge)
+        // optional "auto": "steps-done" | "nodes-done" | "needs-ok" | "moving" | "stopped"
+        //   computes value/max from the data, so the gauge can never drift from the map.
+    "owners": [ { "id", "name", "role" } ],          // teams; lanes/nodes/moving rows name owners by id
+    "lanes":  [ { "code", "name", "owner", "sub", "eta": [4 short strings] } ],
+        // code = one or two letters (A, W, M ...); sub <= ~33 chars; each eta line <= ~31 chars,
+        // every date marked "est." or "(low)"; a line containing a tick mark renders green.
+    "nodes":  [ { "code", "lane", "col", "state", "label", "small", "title", "owner", "note",
+                  "steps": [ { "label", "sub", "state", "source" } ] } ],
+        // code  = lane code + step number (A1, A2 ...). Never renumber; a new step takes the next number.
+        // col   = global column in DEPENDENCY ORDER (not a date). A node sits right of what it waits on.
+        // state = "ok" (done) | "now" (moving) | "you" (needs the reader's OK) | "block" (stopped) | "" (next)
+        // label = two short lines joined by "|" (<= ~14 chars each)
+        // small = up to three lines joined by "|" (<= ~16 chars each)
+        // owner = owner id (defaults to the lane's owner)
+        // optional "issue": N = the board issue this node stands for (its top-level issue; for an
+        //   issue with no sub-issues, the same N as its one step). The refresh maps board rows to
+        //   codes through it, so fill it for every node; the check warns when it is missing or shared.
+        // optional "descoped": true = work dropped from the milestone. Keep the node (codes are never
+        //   dropped), set state "", put "descoped <date>" in small and note; it renders faded and is
+        //   left out of every count (gauges, lane totals, owners table).
+        // steps[].state = "done" | "now" | "todo"; steps[].source = where the step is proven
+        //   (an issue, a PR, a run, a log line). The ring on the map is done/total of steps.
+    "edges":  [ { "from", "to", "kind", "why" } ],
+        // kind "dep" = must finish first (solid arrow); "queue" = order for a shared slot (dotted).
+        // "why" becomes the arrow's hover title. "Waits on" / "Unblocks" in the panel come from edges.
+    "asks":   [ { "code", "title", "detail" } ],
+        // decisions waiting on the reader; "code" optional (links the card to a node).
+        // Every node in state "you" with no ask also gets a card automatically.
+    "moving": [ { "state", "title", "owners", "text", "next" } ],
+        // state "done" | "now" | "you" | "block"; owners = array of owner ids; optional "code" links a node.
+    "eta":    [ { "code", "item", "eta", "gate", "confidence" } ]
+        // eta always "est. 03-10..12", "not estimable yet" or "DONE <date time>"; confidence done|medium|low.
+        // optional "speedup" (speed-up plan) and "needsOk" (true shows the amber chip; otherwise
+        // derived from a gate that names "your OK" or "your yes").
+  }
+
+  RULES THE PAGE ASSUMES: plain words; every number from a read; estimates labelled and never
+  scheduling; columns are dependency order; never drop a done step; never invent one.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f4f5f2;--panel:#fbfbf9;--ink:#1c1f1d;--soft:#5b615c;--faint:#5f655f;--line:#dcdfd9;
+  --done:#2f7d4f;--done-bg:#e3f1e8;--move:#1f63b5;--move-bg:#e2ecf8;--block:#b8432f;--block-bg:#f8e6e1;
+  --you:#8f5a00;--you-bg:#fbefd6;--idle:#8a8f8a;--idle-bg:#ececea;--accent:#d9480f;
+  --sans:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#111412;--panel:#171b19;--ink:#e7ebe6;--soft:#a3aaa4;--faint:#8a918b;--line:#2a302c;
+    --done:#5cc184;--done-bg:#16291e;--move:#6fa8ef;--move-bg:#152335;--block:#f07a62;--block-bg:#331913;
+    --you:#f2b544;--you-bg:#30240c;--idle:#868c87;--idle-bg:#212522;--accent:#ff7a3d;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#111412;--panel:#171b19;--ink:#e7ebe6;--soft:#a3aaa4;--faint:#8a918b;--line:#2a302c;
+  --done:#5cc184;--done-bg:#16291e;--move:#6fa8ef;--move-bg:#152335;--block:#f07a62;--block-bg:#331913;
+  --you:#f2b544;--you-bg:#30240c;--idle:#868c87;--idle-bg:#212522;--accent:#ff7a3d;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;padding:0 16px;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans)}
+a{color:var(--accent)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.wrap{max-width:1420px;margin:0 auto;padding:28px 0 60px;display:grid;gap:22px;grid-template-columns:minmax(0,1fr)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px;min-width:0}
+h2{font:600 12px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 12px}
+h2 .asof{font:400 14px/1.4 var(--sans);letter-spacing:0;text-transform:none;white-space:nowrap}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.err{border-color:var(--block);background:var(--block-bg);color:var(--block)}
+
+/* header */
+header.top{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:flex-end;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:14px}
+header.top h1{font-size:30px;line-height:1.15;letter-spacing:-.01em;margin:0;text-wrap:balance}
+header.top h1 small{display:block;font:500 12px/1.4 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+header.top .sub{color:var(--soft);margin:6px 0 0;font-size:14px;max-width:70ch}
+.stamp{font:12px/1.6 var(--mono);color:var(--soft);text-align:right;font-variant-numeric:tabular-nums}
+.themebtn{margin-top:6px;font:600 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--soft);background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:5px 8px;cursor:pointer}
+.themebtn:hover{border-color:var(--accent)}
+@media (max-width:640px){header.top h1{font-size:24px}.stamp{text-align:left}h2 .asof{white-space:normal}}
+
+/* gauges */
+.gauges{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.g{border-left:3px solid var(--line);padding:4px 0 4px 12px;min-width:0}
+.g b{display:block;font:600 26px/1.1 var(--mono);font-variant-numeric:tabular-nums}
+.g span{font-size:13px;color:var(--soft)}
+.g small{display:block;font:11px/1.4 var(--mono);color:var(--faint)}
+.g.grn{border-color:var(--done)}.g.grn b{color:var(--done)}
+.g.blu{border-color:var(--move)}.g.blu b{color:var(--move)}
+.g.amb{border-color:var(--you)}.g.amb b{color:var(--you)}
+.g.red{border-color:var(--block)}.g.red b{color:var(--block)}
+
+/* needs your OK */
+section.asks{border:2px solid var(--you);background:var(--you-bg)}
+section.asks h2{color:var(--you)}
+.askgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}
+.ask{display:block;background:var(--panel);border:1px solid var(--you);border-radius:6px;padding:12px 14px;color:var(--ink);text-decoration:none}
+a.ask:hover{box-shadow:0 0 0 2px var(--you)}
+.ask .c{font:700 12px/1 var(--mono);color:var(--you);margin-right:6px}
+.ask b{font-size:14px}
+.ask p{margin:4px 0 0;font-size:13px;color:var(--soft)}
+
+/* pills + legend */
+.pill{display:inline-flex;align-items:center;gap:5px;font:600 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:4px 7px;border-radius:3px;white-space:nowrap}
+.pill.done{background:var(--done-bg);color:var(--done)}
+.pill.move{background:var(--move-bg);color:var(--move)}
+.pill.you{background:var(--you-bg);color:var(--you)}
+.pill.idle{background:var(--idle-bg);color:var(--soft)}
+.pill.block{background:var(--block-bg);color:var(--block)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--soft);margin-bottom:14px;align-items:center}
+.legend svg{vertical-align:middle;margin-right:4px}
+.lg{stroke-width:1.7;fill:none}
+.lg.dep{stroke:color-mix(in srgb,var(--accent) 70%,var(--ink))}
+.lg.met{stroke:var(--done);stroke-dasharray:6 3}
+.lg.queue{stroke:color-mix(in srgb,var(--ink) 35%,var(--panel));stroke-width:1.3;stroke-dasharray:2 4}
+.lgh.dep{fill:color-mix(in srgb,var(--accent) 70%,var(--ink))}
+.lgh.met{fill:var(--done)}
+.lgh.queue{fill:color-mix(in srgb,var(--ink) 35%,var(--panel))}
+.lg.in{stroke:var(--accent);stroke-width:2.8}.lgh.in{fill:var(--accent)}
+.lg.out{stroke:var(--move);stroke-width:2.8}.lgh.out{fill:var(--move)}
+.help{font-size:12px;color:var(--soft);margin:0 0 4px}
+
+/* detail panel */
+#dtl{display:flex;flex-wrap:wrap;gap:18px;align-items:center;scroll-margin-top:12px}
+#dtl h2{flex:1 1 100%;font:600 16px/1.35 var(--sans);letter-spacing:.04em;text-transform:none;color:var(--ink);margin:0}
+#dtl h2 .dc{font-family:var(--mono);color:var(--accent);margin-right:6px}
+#dtl h2 .pill{margin-left:8px;vertical-align:2px}
+#dtl .hint{flex:1 1 100%;font-size:12px;color:var(--soft);margin:-10px 0 0}
+.ringbox{flex:0 1 230px;margin:0 auto}
+.ringbox svg{display:block;width:100%;max-width:230px;height:auto}
+.arc{fill:none;stroke-width:26}
+.arc.done{stroke:var(--done)}.arc.now{stroke:var(--move)}.arc.todo{stroke:var(--line)}.arc.you{stroke:var(--you)}.arc.block{stroke:var(--block)}
+.pc{font:700 30px var(--mono);fill:var(--ink);text-anchor:middle}
+.pcs{font:500 12px var(--sans);fill:var(--soft);text-anchor:middle}
+.dbody{flex:1 1 320px;min-width:0}
+.steps{list-style:none;margin:0 0 12px;padding:0;columns:2 220px;column-gap:18px;font-size:13px;line-height:1.35}
+.steps li{position:relative;break-inside:avoid;padding:3px 0 3px 36px}
+.steps .mk{position:absolute;left:0;width:16px;text-align:center}
+.steps .n{position:absolute;left:16px;font-weight:700}
+.steps small{display:block;font-size:11px;color:var(--soft)}
+.steps li.done .mk{color:var(--done)}
+.steps li.now{color:var(--move);font-weight:600}
+.steps li.you{color:var(--you);font-weight:600}
+.steps li.todo{color:var(--soft)}
+.steps li.now small,.steps li.you small{font-weight:400}
+.rels{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--soft);margin:6px 0;align-items:center}
+.rels button{font:600 12px/1.2 var(--mono);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:3px;padding:3px 7px;cursor:pointer}
+.rels button:hover{border-color:var(--accent)}
+.facts{font:13px/1.5 var(--mono);margin:0 0 8px;padding-left:18px}
+.dmeta{font-size:12.5px;color:var(--soft);margin:6px 0 0}
+.dmeta b{color:var(--ink);font-weight:600}
+.srcs{font:600 12px/1.5 var(--mono);color:var(--accent)}
+.note{font-size:12px;color:var(--soft);margin:6px 0 0}
+
+/* map */
+section.map{border:2px solid var(--accent)}
+section.map>h2{color:var(--accent)}
+.scrollhint{font-size:12px;color:var(--accent);margin:8px 0 6px;display:none}
+.scrollhint.on{display:block}
+.mapscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.mapsvg{display:block;width:100%;height:auto}
+.mapnarrow{display:none}
+@media (max-width:900px){.mapwide{display:none}.mapnarrow{display:block}}
+.mapsvg text{font-family:var(--sans)}
+.band{fill:var(--bg)}
+.cg{stroke:var(--line);stroke-width:1;stroke-dasharray:2 6;opacity:.55}
+.lcode{font:700 13px var(--mono);fill:var(--accent)}
+.lname{font-weight:700;font-size:14px;fill:var(--ink)}
+.lsub{font-size:11.5px;fill:var(--soft)}
+.ltrack{fill:var(--line)}.lfill{fill:var(--done)}
+.lcount{font:600 11px var(--mono);fill:var(--ink)}
+.leta{font:500 10.5px var(--mono);fill:var(--accent)}
+.leta.ok{fill:var(--done)}
+.track{stroke:var(--line);stroke-width:3;stroke-linecap:round}
+.track.ok{stroke:var(--done)}
+.hit{cursor:pointer;outline:none}
+.hit .hb{fill:transparent;stroke:transparent;stroke-width:1.5}
+.hit:hover .hb,.hit:focus-visible .hb{fill:color-mix(in srgb,var(--accent) 7%,transparent);stroke:color-mix(in srgb,var(--accent) 45%,transparent)}
+.hit.sel .hb{fill:color-mix(in srgb,var(--accent) 10%,transparent);stroke:var(--accent)}
+.hit.rel .hb{stroke:var(--accent);stroke-dasharray:3 3}
+.youbg{fill:var(--you-bg);opacity:.85}
+.redbg{fill:var(--block-bg);stroke:var(--block);stroke-width:1.2;stroke-dasharray:4 3}
+.rbg{fill:var(--panel);stroke:var(--line);stroke-width:4}
+.hit.ok .rbg{fill:var(--done);stroke:var(--done)}
+.hit.now .rbg{fill:var(--move-bg);stroke:color-mix(in srgb,var(--move) 35%,var(--panel));animation:pulse 1.8s ease-in-out infinite}
+.hit.you .rbg{fill:var(--you-bg);stroke:color-mix(in srgb,var(--you) 30%,var(--panel))}
+.hit.block .rbg{fill:var(--block-bg);stroke:var(--block)}
+.arcp{fill:none;stroke-width:4;stroke-linecap:round;stroke:var(--done)}
+.hit.now .arcp{stroke:var(--move)}
+.hit.you .arcp{stroke:var(--you)}
+.hit.next .arcp{opacity:.75}
+.hit.descoped,.nd.descoped{opacity:.45}
+.glyph{font:700 9.5px var(--mono);fill:var(--ink);text-anchor:middle}
+.glyph.long{font-size:8px}
+.glyph.big{font-size:13px}
+.hit.ok .glyph{fill:var(--panel)}
+.hit.block .glyph{fill:var(--block)}
+.ncode{font:700 9.5px var(--mono);text-anchor:end;fill:var(--ink)}
+.hit.next .ncode{fill:var(--soft)}.hit.now .ncode{fill:var(--move)}.hit.you .ncode{fill:var(--you)}.hit.block .ncode{fill:var(--block)}
+.nlabel{font-size:11.5px;text-anchor:middle;fill:var(--ink)}
+.hit.now .nlabel{fill:var(--move);font-weight:600}
+.hit.you .nlabel{fill:var(--you);font-weight:600}
+.hit.block .nlabel{fill:var(--block)}
+.hit.next .nlabel{fill:var(--soft)}
+.nsmall{font:400 9.5px var(--mono);fill:var(--soft);text-anchor:middle}
+.edge{fill:none;stroke-linejoin:round;transition:opacity .15s,stroke-width .15s}
+.edge.dep{stroke:color-mix(in srgb,var(--accent) 70%,var(--ink));stroke-width:1.7}
+.edge.met{stroke:var(--done);stroke-width:1.7;stroke-dasharray:6 3}
+.edge.queue{stroke:color-mix(in srgb,var(--ink) 35%,var(--panel));stroke-width:1.3;stroke-dasharray:2 4}
+.port{fill:var(--panel);stroke-width:1.5;transition:opacity .15s}
+.port.dep{stroke:color-mix(in srgb,var(--accent) 70%,var(--ink))}
+.port.met{stroke:var(--done)}
+.port.queue{stroke:color-mix(in srgb,var(--ink) 35%,var(--panel))}
+.mkp.dep{fill:color-mix(in srgb,var(--accent) 70%,var(--ink))}
+.mkp.met{fill:var(--done)}
+.mkp.queue{fill:color-mix(in srgb,var(--ink) 35%,var(--panel))}
+.mkp.in{fill:var(--accent)}
+.mkp.out{fill:var(--move)}
+.mapsvg.focus .edge,.mapsvg.focus .port{opacity:.08}
+.mapsvg.focus .edge.hl,.mapsvg.focus .port.hl{opacity:1}
+.edge.hl{stroke-width:2.8}
+.edge.hl.in{stroke:var(--accent);marker-end:url(#mk-in)}
+.edge.hl.out{stroke:var(--move);marker-end:url(#mk-out)}
+.port.hl.in{stroke:var(--accent)}
+.port.hl.out{stroke:var(--move)}
+@keyframes pulse{0%,100%{stroke-width:3}50%{stroke-width:6}}
+@keyframes pulsedot{0%,100%{box-shadow:0 0 0 0 var(--move-bg)}50%{box-shadow:0 0 0 7px var(--move-bg)}}
+
+/* narrow stepper */
+.mapnarrow .lane{padding:12px 0;border-top:1px solid var(--line)}
+.mapnarrow .lane:first-child{border-top:0}
+.lhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:10px}
+.lhead b{font-size:14px}
+.lsubn,.lown{display:block;font-size:12px;color:var(--soft)}
+.letan{display:block;font:500 11px/1.35 var(--mono);color:var(--accent)}
+.letan.ok{color:var(--done)}
+.pct{font:600 16px/1.2 var(--mono);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pct small{display:block;font-size:10.5px;color:var(--faint);font-weight:400}
+.nd{position:relative;padding:0 0 12px 30px;font-size:11.5px;line-height:1.3;color:var(--soft);cursor:pointer;border-radius:4px}
+.nd::before{content:"";position:absolute;left:0;top:0;width:17px;height:17px;border-radius:50%;border:3px solid var(--line);background:var(--panel);box-sizing:border-box;font:700 9px/11px var(--mono);text-align:center;color:var(--panel)}
+.nd::after{content:"";position:absolute;left:7px;top:17px;bottom:0;width:3px;background:var(--line)}
+.nd:last-child::after{display:none}
+.nd.ok::before{content:"✓";background:var(--done);border-color:var(--done)}
+.nd.ok::after{background:var(--done)}
+.nd.now::before{border-color:var(--move);background:var(--move-bg);animation:pulsedot 1.8s ease-in-out infinite}
+.nd.you::before{border-color:var(--you);background:var(--you-bg)}
+.nd.block::before{border-color:var(--block);background:var(--block-bg)}
+.nd .c{font:11px var(--mono);color:var(--soft);margin-right:4px}
+.nd .t{font-size:13px}
+.nd.ok .t{color:var(--ink)}
+.nd.now .t{color:var(--move);font-weight:600}
+.nd.you .t{color:var(--you);font-weight:600}
+.nd.block .t{color:var(--block)}
+.nd small{display:block;font:10.5px/1.4 var(--mono);color:var(--faint)}
+.nd.sel,.nd:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* moving now */
+.mv{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:6px 12px;padding:8px 0;border-top:1px solid var(--idle-bg)}
+.mv:first-of-type{border-top:0}
+.chip{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;border:1.5px solid;text-align:center;align-self:start;white-space:nowrap}
+.chip.block{border-color:var(--block);background:var(--block-bg);color:var(--block)}
+.chip.move{border-color:var(--move);background:var(--move-bg);color:var(--move)}
+.chip.idle{border-color:var(--idle);background:var(--idle-bg);color:var(--soft)}
+.chip.you{border-color:var(--you);background:var(--you-bg);color:var(--you)}
+.chip.done{border-color:var(--done);background:var(--done-bg);color:var(--done)}
+.mv b{display:block}
+.mv b a{color:inherit;text-decoration-color:var(--accent)}
+.mv .own{display:block;font-size:12px;opacity:.75}
+.mv p{margin:2px 0 0;font-size:13px}
+.mv .nx::before{content:"Next: ";font-weight:700}
+
+/* tables */
+.intro{font-size:13px;color:var(--soft);margin:0 0 10px;max-width:90ch}
+.tscroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+.tscroll table{min-width:640px}
+th,td{padding:6px 8px;border-top:1px solid var(--idle-bg);text-align:left;vertical-align:top}
+th{font:600 11px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}
+td.code{font-family:var(--mono);white-space:nowrap}
+td.n{font-family:var(--mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+.ychip{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:999px;border:1px solid var(--you);background:var(--you-bg);color:var(--you);margin-left:4px;white-space:nowrap}
+.conf{display:block;font-size:11px;opacity:.7}
+.codes a{font-family:var(--mono);margin-right:6px}
+
+footer{font-size:12px;color:var(--faint)}
+footer p{margin:0 0 4px}
+
+@media (prefers-reduced-motion:reduce){
+  .hit.now .rbg,.nd.now::before{animation:none}
+  .edge,.port{transition:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top" id="hdr"></header>
+
+  <noscript><section>Turn on JavaScript to see the cockpit: every section is drawn from the data block in this file.</section></noscript>
+
+  <section id="glance" aria-labelledby="h-glance">
+    <h2 id="h-glance">At a glance</h2>
+    <div class="gauges" id="gauges"></div>
+  </section>
+
+  <section class="asks" id="asks" aria-labelledby="h-asks" hidden>
+    <h2 id="h-asks">Needs your OK</h2>
+    <div class="askgrid" id="askgrid"></div>
+  </section>
+
+  <section id="dtl" aria-live="polite"></section>
+
+  <section class="map" id="map" aria-labelledby="h-map">
+    <h2 id="h-map">Where we are: one picture</h2>
+    <div class="legend">
+      <span class="pill done">✓ done</span>
+      <span class="pill move">moving now</span>
+      <span class="pill you">needs your OK</span>
+      <span class="pill idle">next</span>
+      <span class="pill block">! stopped now</span>
+      <span>Ring = steps done of steps (click a dot for its list)</span>
+      <span><svg width="40" height="12" aria-hidden="true"><line class="lg dep" x1="2" y1="6" x2="31" y2="6"/><path class="lgh dep" d="M30,2 L38,6 L30,10 z"/></svg>must finish first</span>
+      <span><svg width="40" height="12" aria-hidden="true"><line class="lg met" x1="2" y1="6" x2="31" y2="6"/><path class="lgh met" d="M30,2 L38,6 L30,10 z"/></svg>already met</span>
+      <span><svg width="40" height="12" aria-hidden="true"><line class="lg queue" x1="2" y1="6" x2="32" y2="6"/><path class="lgh queue" d="M31,3 L37,6 L31,9 z"/></svg>queue order (not a dependency)</span>
+      <span><svg width="40" height="12" aria-hidden="true"><line class="lg in" x1="2" y1="6" x2="31" y2="6"/><path class="lgh in" d="M30,2 L38,6 L30,10 z"/></svg>selected step waits on</span>
+      <span><svg width="40" height="12" aria-hidden="true"><line class="lg out" x1="2" y1="6" x2="31" y2="6"/><path class="lgh out" d="M30,2 L38,6 L30,10 z"/></svg>selected step unblocks</span>
+    </div>
+    <p class="help">Click a dot: its arrows light up (orange = what it waits on, blue = what it unblocks). Amber is kept for "needs your OK" only.</p>
+    <p class="help">Every arrow was checked against the board; dates are estimates only.</p>
+    <div class="mapwide">
+      <p class="scrollhint" id="scrollhint">Scroll sideways to see the whole picture →</p>
+      <div class="mapscroll" id="mapscroll"></div>
+    </div>
+    <div class="mapnarrow" id="mapnarrow"></div>
+  </section>
+
+  <section id="moving" aria-labelledby="h-moving"></section>
+  <section id="owners" aria-labelledby="h-owners"></section>
+  <section id="etas" aria-labelledby="h-etas"></section>
+  <footer id="foot"></footer>
+</div>
+
+<script type="application/json" id="cockpit-data">
+{
+  "milestone": {
+    "kicker": "Sample milestone · fictional data",
+    "title": "Mobile app 2.0 launch",
+    "subtitle": "New sign-in, offline sync, push and in-app checkout on iOS, Android and web.",
+    "asOf": "Mon 2025-03-03 · 14:20 UTC (15:20 local)",
+    "refreshedAt": "2025-03-03T14:20:00Z",
+    "preparedBy": "Release lead (sample)",
+    "sources": "issue board · lead's log · team notes",
+    "showSources": true,
+    "footer": "Dependency-ordered plan; no dates are schedules. 'Done' = merged and verified, not necessarily released. Claims come from the board, the lead's log or a team's receipt."
+  },
+  "gauges": [
+    { "label": "Steps done", "auto": "steps-done", "note": "across all lanes" },
+    { "label": "Needs your OK", "auto": "needs-ok", "note": "see the amber band" },
+    { "label": "Moving now", "auto": "moving", "note": "steps in progress" },
+    { "label": "Staging env (sample)", "value": "up", "tone": "done", "note": "read 13:55 UTC" },
+    { "label": "Main branch (sample)", "value": "green", "tone": "move", "note": "run 2025-03-03 #418" }
+  ],
+  "owners": [
+    { "id": "api", "name": "API team", "role": "Backend services" },
+    { "id": "web", "name": "Web team", "role": "Web app" },
+    { "id": "mobile", "name": "Mobile team", "role": "iOS + Android" },
+    { "id": "pay", "name": "Payments team", "role": "Checkout and billing" },
+    { "id": "qa", "name": "QA team", "role": "Test plan and sign-off" },
+    { "id": "infra", "name": "Infra team", "role": "Environments and pipeline" },
+    { "id": "sample-launch-team", "name": "Launch team", "role": "Store, copy and launch day" }
+  ],
+  "lanes": [
+    { "code": "A", "name": "API", "owner": "api", "sub": "Auth, sync and push endpoints",
+      "eta": ["Auth v2: done 02-24 ✓", "Rate limits: est. 03-06..07", "Push API: est. 03-12..14", "Docs: est. 03-20 (low)"] },
+    { "code": "W", "name": "Web app", "owner": "web", "sub": "Sign-in, checkout and settings",
+      "eta": ["Login v2: est. 03-07..10", "Checkout: est. 03-14..18", "Settings: est. 03-18 (low)", "Web beta: est. 03-21..25 (low)"] },
+    { "code": "M", "name": "Mobile app", "owner": "mobile", "sub": "iOS + Android 2.0 build",
+      "eta": ["Offline sync: est. 03-07..10", "Push opt-in: est. 03-14..17", "Store build: est. 03-19..21", "Store review: 1-3 days (est.)"] },
+    { "code": "P", "name": "Payments", "owner": "pay", "sub": "Card checkout and refunds",
+      "eta": ["Checkout API: done 02-28 ✓", "3-D Secure: est. 03-06..07", "Refunds: est. 03-12 (low)", "Live charge: est. 03-19..21"] },
+    { "code": "Q", "name": "QA", "owner": "qa", "sub": "Test plan, automation, sign-off",
+      "eta": ["Test plan: done 02-22 ✓", "Automation: est. 03-10..12", "Load test: est. 03-17..18", "RC sign-off: est. 03-20..24"] },
+    { "code": "I", "name": "Infra", "owner": "infra", "sub": "Staging, CDN, pipeline, scale",
+      "eta": ["Staging: done 02-14 ✓", "Pipeline: est. 03-05..06", "Load rig: est. 03-11..13", "Scale-up: needs your OK"] },
+    { "code": "L", "name": "Launch", "owner": "sample-launch-team", "sub": "Store listing and launch day",
+      "eta": ["Brief: done 02-20 ✓", "Listing: needs your OK", "Submission: est. 03-24..26", "Launch: est. 03-27..31 (low)"] }
+  ],
+  "nodes": [
+    { "code": "A1", "lane": "A", "issue": 301, "col": 0, "state": "ok", "label": "Auth v2|tokens", "small": "merged|load test ok",
+      "title": "Auth v2: short-lived tokens with refresh", "note": "Live on staging since 02-24.",
+      "steps": [
+        { "label": "Token format agreed", "sub": "API, Web and Mobile teams", "state": "done", "source": "issue #41" },
+        { "label": "Refresh endpoint", "sub": "rotates on every use", "state": "done", "source": "PR #187" },
+        { "label": "Revocation list", "sub": "5 min cache", "state": "done", "source": "PR #193" },
+        { "label": "Load test", "sub": "2k logins/min held", "state": "done", "source": "run 2025-02-24" }
+      ] },
+    { "code": "A2", "lane": "A", "issue": 302, "col": 1, "state": "ok", "label": "Sync API|schema", "small": "v2 schema frozen",
+      "title": "Sync API v2 schema", "note": "Frozen; a change now needs a new version.",
+      "steps": [
+        { "label": "Draft schema", "sub": "Mobile team review", "state": "done", "source": "issue #52" },
+        { "label": "Conflict rules", "sub": "last write wins per field", "state": "done", "source": "PR #201" },
+        { "label": "Contract tests", "sub": "34 cases", "state": "done", "source": "PR #205" },
+        { "label": "Schema frozen", "sub": "lead sign-off", "state": "done", "source": "log 02-26 10:12" }
+      ] },
+    { "code": "A3", "lane": "A", "issue": 303, "col": 2, "state": "now", "label": "Rate|limits", "small": "4 of 6 steps|est. Thu",
+      "title": "Per-user rate limits", "note": "Steps 1-4 change nothing users feel; step 5 (staging rollout) is the first change staging users notice.",
+      "steps": [
+        { "label": "Limits agreed", "sub": "per plan tier", "state": "done", "source": "issue #63" },
+        { "label": "Limiter library", "sub": "token bucket", "state": "done", "source": "PR #214" },
+        { "label": "Edge config", "sub": "CDN headers", "state": "done", "source": "PR #219" },
+        { "label": "Dashboards", "sub": "429 rate per route", "state": "done", "source": "PR #221" },
+        { "label": "Staging rollout", "sub": "10% now, then 100%", "state": "now", "source": "log 03-03 13:40" },
+        { "label": "Load check", "sub": "with the QA load test", "state": "todo", "source": "issue #88" }
+      ] },
+    { "code": "A4", "lane": "A", "issue": 304, "col": 3, "state": "", "label": "Push|notify API", "small": "after A3",
+      "title": "Push notification API", "note": "Starts the moment A3 lands; it shares the limiter.",
+      "steps": [
+        { "label": "Provider keys", "sub": "iOS + Android", "state": "done", "source": "issue #70" },
+        { "label": "Topic model", "sub": "per user and per thread", "state": "todo", "source": "issue #71" },
+        { "label": "Send endpoint", "sub": "", "state": "todo", "source": "issue #72" },
+        { "label": "Delivery receipts", "sub": "", "state": "todo", "source": "issue #73" },
+        { "label": "Contract tests", "sub": "", "state": "todo", "source": "issue #74" }
+      ] },
+    { "code": "A5", "lane": "A", "issue": 305, "col": 5, "state": "", "label": "API docs|v2", "small": "draft started",
+      "title": "Public API docs for v2", "note": "",
+      "steps": [
+        { "label": "Outline", "sub": "", "state": "done", "source": "team note 02-28" },
+        { "label": "Auth chapter", "sub": "", "state": "todo", "source": "issue #77" },
+        { "label": "Sync chapter", "sub": "", "state": "todo", "source": "issue #78" },
+        { "label": "Examples tested", "sub": "every snippet runs", "state": "todo", "source": "issue #79" }
+      ] },
+
+    { "code": "W1", "lane": "W", "issue": 311, "col": 1, "state": "ok", "label": "Design|system", "small": "tokens shipped",
+      "title": "Design system tokens for 2.0", "note": "",
+      "steps": [
+        { "label": "Colour + type tokens", "sub": "", "state": "done", "source": "PR #120" },
+        { "label": "Components", "sub": "14 of 14", "state": "done", "source": "PR #133" },
+        { "label": "Dark mode", "sub": "", "state": "done", "source": "PR #140" }
+      ] },
+    { "code": "W2", "lane": "W", "issue": 312, "col": 3, "state": "now", "label": "Login|v2", "small": "2 of 5 steps|est. Fri",
+      "title": "Login v2 on the new tokens", "note": "Behind a flag until QA signs off. Passkeys are stopped on one older browser version; a fallback is being tested.",
+      "steps": [
+        { "label": "Login form", "sub": "", "state": "done", "source": "PR #226" },
+        { "label": "Token refresh client", "sub": "", "state": "done", "source": "PR #229" },
+        { "label": "Passkey option", "sub": "fallback for one browser", "state": "now", "source": "team note 03-03 11:05" },
+        { "label": "Error states", "sub": "", "state": "todo", "source": "issue #91" },
+        { "label": "Flag on for staff", "sub": "", "state": "todo", "source": "issue #92" }
+      ] },
+    { "code": "W3", "lane": "W", "issue": 313, "col": 4, "state": "", "label": "Checkout|page", "small": "after P2 + W2",
+      "title": "Checkout page", "note": "",
+      "steps": [
+        { "label": "Layout", "sub": "from the design file", "state": "done", "source": "PR #233" },
+        { "label": "Card form", "sub": "payments SDK", "state": "todo", "source": "issue #95" },
+        { "label": "Receipt screen", "sub": "", "state": "todo", "source": "issue #96" },
+        { "label": "Error and retry", "sub": "", "state": "todo", "source": "issue #97" }
+      ] },
+    { "code": "W4", "lane": "W", "issue": 314, "col": 6, "state": "", "label": "Settings|page", "small": "low risk",
+      "title": "Account settings page", "note": "",
+      "steps": [
+        { "label": "Layout", "sub": "", "state": "todo", "source": "issue #99" },
+        { "label": "Delete account", "sub": "", "state": "todo", "source": "issue #100" },
+        { "label": "Notification prefs", "sub": "uses the push API", "state": "todo", "source": "issue #101" }
+      ] },
+    { "code": "W5", "lane": "W", "issue": 315, "col": 7, "state": "", "label": "Web|beta", "small": "behind flag",
+      "title": "Web beta for 10% of users", "note": "",
+      "steps": [
+        { "label": "Beta flag plan", "sub": "", "state": "todo", "source": "issue #104" },
+        { "label": "10% rollout", "sub": "", "state": "todo", "source": "issue #105" },
+        { "label": "Feedback form", "sub": "", "state": "todo", "source": "issue #106" }
+      ] },
+
+    { "code": "M1", "lane": "M", "issue": 321, "col": 0, "state": "ok", "label": "New nav|shell", "small": "in beta builds",
+      "title": "New navigation shell", "note": "",
+      "steps": [
+        { "label": "Tab bar and routes", "sub": "", "state": "done", "source": "PR #150" },
+        { "label": "Deep links", "sub": "", "state": "done", "source": "PR #158" },
+        { "label": "Beta build", "sub": "", "state": "done", "source": "run 2025-02-20" }
+      ] },
+    { "code": "M2", "lane": "M", "issue": 322, "col": 1, "state": "ok", "label": "Crash|reporting", "small": "0.4% crash rate",
+      "title": "Crash reporting", "note": "Crash rate read from the beta dashboard on 02-27.",
+      "steps": [
+        { "label": "SDK added", "sub": "", "state": "done", "source": "PR #161" },
+        { "label": "Symbol upload", "sub": "", "state": "done", "source": "PR #163" },
+        { "label": "Alert to on-call", "sub": "", "state": "done", "source": "issue #66" }
+      ] },
+    { "code": "M3", "lane": "M", "issue": 323, "col": 2, "state": "now", "label": "Offline|sync", "small": "3 of 5 steps|est. Fri",
+      "title": "Offline sync on the v2 schema", "note": "Uses the frozen v2 schema (A2).",
+      "steps": [
+        { "label": "Local store", "sub": "", "state": "done", "source": "PR #170" },
+        { "label": "Sync queue", "sub": "", "state": "done", "source": "PR #176" },
+        { "label": "Conflict screen", "sub": "", "state": "done", "source": "PR #181" },
+        { "label": "Background sync", "sub": "", "state": "now", "source": "team note 03-03 09:30" },
+        { "label": "Battery check", "sub": "9-device matrix", "state": "todo", "source": "issue #84" }
+      ] },
+    { "code": "M4", "lane": "M", "issue": 324, "col": 4, "state": "", "label": "Push|opt-in", "small": "after A4",
+      "title": "Push opt-in flow", "note": "",
+      "steps": [
+        { "label": "Opt-in screen design", "sub": "", "state": "done", "source": "team note 02-27" },
+        { "label": "Permission prompt", "sub": "", "state": "todo", "source": "issue #86" },
+        { "label": "Register device", "sub": "calls the push API", "state": "todo", "source": "issue #87" },
+        { "label": "Settings toggle", "sub": "", "state": "todo", "source": "issue #89" }
+      ] },
+    { "code": "M5", "lane": "M", "issue": 325, "col": 6, "state": "", "label": "Store|build", "small": "cut by pipeline",
+      "title": "Store release build 2.0", "note": "",
+      "steps": [
+        { "label": "Version bump", "sub": "", "state": "todo", "source": "issue #110" },
+        { "label": "Release notes", "sub": "", "state": "todo", "source": "issue #111" },
+        { "label": "Signed build", "sub": "by the release pipeline", "state": "todo", "source": "issue #112" },
+        { "label": "Internal track", "sub": "", "state": "todo", "source": "issue #113" }
+      ] },
+
+    { "code": "P1", "lane": "P", "issue": 331, "col": 1, "state": "ok", "label": "Sandbox|keys", "small": "both regions",
+      "title": "Payment provider sandbox keys", "note": "",
+      "steps": [
+        { "label": "Account set up", "sub": "", "state": "done", "source": "issue #45" },
+        { "label": "Keys in the vault", "sub": "", "state": "done", "source": "log 02-18 16:02" },
+        { "label": "Webhook endpoint", "sub": "", "state": "done", "source": "PR #190" }
+      ] },
+    { "code": "P2", "lane": "P", "issue": 332, "col": 2, "state": "ok", "label": "Checkout|API", "small": "22 tests green",
+      "title": "Checkout API", "note": "",
+      "steps": [
+        { "label": "Create payment", "sub": "", "state": "done", "source": "PR #196" },
+        { "label": "Confirm and capture", "sub": "", "state": "done", "source": "PR #199" },
+        { "label": "Webhooks handled", "sub": "", "state": "done", "source": "PR #203" },
+        { "label": "Contract tests", "sub": "22 of 22 passed", "state": "done", "source": "run 2025-02-28" }
+      ] },
+    { "code": "P3", "lane": "P", "issue": 333, "col": 3, "state": "now", "label": "3-D Secure|flow", "small": "4 of 7 steps|est. Thu",
+      "title": "3-D Secure challenge flow", "note": "Every step runs on test cards only; nothing here charges a real card.",
+      "steps": [
+        { "label": "Challenge screen, web", "sub": "", "state": "done", "source": "PR #236" },
+        { "label": "Challenge screen, mobile", "sub": "", "state": "done", "source": "PR #238" },
+        { "label": "Return link handling", "sub": "", "state": "done", "source": "PR #240" },
+        { "label": "Timeout handling", "sub": "", "state": "done", "source": "PR #241" },
+        { "label": "Test-card matrix", "sub": "12 cards", "state": "now", "source": "run 2025-03-03 #57" },
+        { "label": "Failure copy", "sub": "", "state": "todo", "source": "issue #118" },
+        { "label": "Review", "sub": "with the Payments lead", "state": "todo", "source": "issue #119" }
+      ] },
+    { "code": "P4", "lane": "P", "issue": 334, "col": 5, "state": "", "label": "Refunds", "small": "full + partial",
+      "title": "Refunds", "note": "",
+      "steps": [
+        { "label": "Full refund", "sub": "", "state": "todo", "source": "issue #121" },
+        { "label": "Partial refund", "sub": "", "state": "todo", "source": "issue #122" },
+        { "label": "Support tool button", "sub": "", "state": "todo", "source": "issue #123" }
+      ] },
+    { "code": "P5", "lane": "P", "issue": 335, "col": 7, "state": "", "label": "First live|charge", "small": "1 real card|then switch on",
+      "title": "First live charge on a real card", "note": "Steps 1-2 touch nothing; step 3 (one live charge on a team-owned card) is the first real, irreversible write. Your OK is asked once P3 and W3 land.",
+      "steps": [
+        { "label": "Live keys requested", "sub": "", "state": "todo", "source": "issue #125" },
+        { "label": "Dry run on live config", "sub": "no charge", "state": "todo", "source": "issue #126" },
+        { "label": "One live charge", "sub": "team-owned card", "state": "todo", "source": "issue #127" },
+        { "label": "Refund it", "sub": "", "state": "todo", "source": "issue #128" }
+      ] },
+
+    { "code": "Q1", "lane": "Q", "issue": 341, "col": 2, "state": "ok", "label": "Test|plan", "small": "signed off",
+      "title": "Test plan for 2.0", "note": "",
+      "steps": [
+        { "label": "Risk list", "sub": "", "state": "done", "source": "issue #30" },
+        { "label": "Device matrix", "sub": "9 devices", "state": "done", "source": "team note 02-21" },
+        { "label": "Plan signed off", "sub": "", "state": "done", "source": "log 02-22 09:15" }
+      ] },
+    { "code": "Q2", "lane": "Q", "issue": 342, "col": 4, "state": "now", "label": "Test|automation", "small": "212 of 340 cases",
+      "title": "Automated regression suite", "note": "Case count read from run #61.",
+      "steps": [
+        { "label": "Login cases", "sub": "", "state": "done", "source": "PR #245" },
+        { "label": "Sync cases", "sub": "", "state": "done", "source": "PR #247" },
+        { "label": "Checkout cases", "sub": "", "state": "now", "source": "run 2025-03-03 #61" },
+        { "label": "Push cases", "sub": "", "state": "todo", "source": "issue #131" },
+        { "label": "Nightly run", "sub": "", "state": "todo", "source": "issue #132" }
+      ] },
+    { "code": "Q3", "lane": "Q", "issue": 343, "col": 6, "state": "", "label": "Load|test", "small": "on the rig",
+      "title": "Load test at launch volume", "note": "",
+      "steps": [
+        { "label": "Scenarios written", "sub": "", "state": "done", "source": "PR #249" },
+        { "label": "Rig booked", "sub": "needs I4", "state": "todo", "source": "issue #134" },
+        { "label": "Run at 3x launch volume", "sub": "", "state": "todo", "source": "issue #135" },
+        { "label": "Report", "sub": "", "state": "todo", "source": "issue #136" }
+      ] },
+    { "code": "Q4", "lane": "Q", "issue": 344, "col": 7, "state": "", "label": "Release|candidate", "small": "sign-off",
+      "title": "Release candidate sign-off", "note": "",
+      "steps": [
+        { "label": "Candidate build", "sub": "", "state": "todo", "source": "issue #138" },
+        { "label": "Full regression pass", "sub": "", "state": "todo", "source": "issue #139" },
+        { "label": "Exploratory session", "sub": "", "state": "todo", "source": "issue #140" },
+        { "label": "Sign-off note", "sub": "", "state": "todo", "source": "issue #141" }
+      ] },
+
+    { "code": "I1", "lane": "I", "issue": 351, "col": 0, "state": "ok", "label": "Staging|env", "small": "up and running",
+      "title": "Staging environment", "note": "",
+      "steps": [
+        { "label": "Cluster", "sub": "", "state": "done", "source": "PR #12" },
+        { "label": "Database copy", "sub": "masked", "state": "done", "source": "PR #15" },
+        { "label": "DNS and TLS", "sub": "", "state": "done", "source": "log 02-14 12:30" }
+      ] },
+    { "code": "I2", "lane": "I", "issue": 352, "col": 1, "state": "ok", "label": "CDN|cutover", "small": "cache hit 94%",
+      "title": "CDN cutover", "note": "Cache hit rate read from the CDN dashboard on 02-24.",
+      "steps": [
+        { "label": "Config", "sub": "", "state": "done", "source": "PR #22" },
+        { "label": "Shadow traffic", "sub": "", "state": "done", "source": "run 2025-02-19" },
+        { "label": "Cutover", "sub": "", "state": "done", "source": "log 02-21 08:00" },
+        { "label": "Cache hit read", "sub": "94%", "state": "done", "source": "team note 02-24" }
+      ] },
+    { "code": "I3", "lane": "I", "issue": 353, "col": 2, "state": "now", "label": "Release|pipeline", "small": "3 of 5 steps|est. Wed",
+      "title": "Release pipeline for store builds", "note": "Steps 1-3 build and sign only; step 4 uploads to the stores' internal tracks, never to the public.",
+      "steps": [
+        { "label": "Signing keys in the vault", "sub": "", "state": "done", "source": "issue #57" },
+        { "label": "Build job", "sub": "", "state": "done", "source": "PR #208" },
+        { "label": "Version stamping", "sub": "", "state": "done", "source": "PR #211" },
+        { "label": "Store upload job", "sub": "internal tracks only", "state": "now", "source": "run 2025-03-03 #12" },
+        { "label": "Rollback drill", "sub": "", "state": "todo", "source": "issue #60" }
+      ] },
+    { "code": "I4", "lane": "I", "issue": 354, "col": 4, "state": "", "label": "Load|test rig", "small": "after I3",
+      "title": "Load test rig", "note": "",
+      "steps": [
+        { "label": "Rig template", "sub": "", "state": "todo", "source": "issue #61" },
+        { "label": "Traffic replay", "sub": "", "state": "todo", "source": "issue #62" },
+        { "label": "Cost cap", "sub": "", "state": "todo", "source": "issue #64" }
+      ] },
+    { "code": "I5", "lane": "I", "issue": 355, "col": 7, "state": "you", "label": "Prod|scale-up", "small": "budget +12%|your OK",
+      "title": "Production scale-up for launch", "note": "Your OK is for the budget only. The scale-up itself runs after the load test (Q3) sizes it; nothing in production changes until then.",
+      "steps": [
+        { "label": "Sizing method agreed", "sub": "", "state": "done", "source": "team note 02-27" },
+        { "label": "Budget: +12% for 6 weeks", "sub": "your OK", "state": "now", "source": "log 03-03 12:10" },
+        { "label": "Scale-up after Q3", "sub": "", "state": "todo", "source": "issue #67" },
+        { "label": "Scale back after launch", "sub": "6 weeks later", "state": "todo", "source": "issue #68" }
+      ] },
+
+    { "code": "L1", "lane": "L", "issue": 361, "col": 0, "state": "ok", "label": "Launch|brief", "small": "approved 02-20",
+      "title": "Launch brief", "note": "",
+      "steps": [
+        { "label": "Audience and message", "sub": "", "state": "done", "source": "team note 02-17" },
+        { "label": "Channels", "sub": "", "state": "done", "source": "team note 02-19" },
+        { "label": "Brief approved", "sub": "", "state": "done", "source": "log 02-20 15:45" }
+      ] },
+    { "code": "L2", "lane": "L", "issue": 362, "col": 2, "state": "you", "label": "Store|listing", "small": "copy + 6 shots|your OK",
+      "title": "Store listing copy and screenshots", "note": "The text and screenshots are final in the listing draft. Your OK locks them for submission.",
+      "steps": [
+        { "label": "Copy draft", "sub": "", "state": "done", "source": "team note 02-26" },
+        { "label": "Screenshots", "sub": "6 per store", "state": "done", "source": "team note 02-28" },
+        { "label": "Legal read", "sub": "", "state": "done", "source": "log 03-01 10:20" },
+        { "label": "Your OK on the final copy", "sub": "", "state": "now", "source": "log 03-03 13:05" }
+      ] },
+    { "code": "L3", "lane": "L", "issue": 363, "col": 8, "state": "", "label": "Store|submission", "small": "review 1-3 days",
+      "title": "Store submission", "note": "",
+      "steps": [
+        { "label": "Submit iOS", "sub": "", "state": "todo", "source": "issue #150" },
+        { "label": "Submit Android", "sub": "", "state": "todo", "source": "issue #151" },
+        { "label": "Answer review questions", "sub": "", "state": "todo", "source": "issue #152" }
+      ] },
+    { "code": "L4", "lane": "L", "issue": 364, "col": 9, "state": "", "label": "Launch|day", "small": "est. 03-27..31",
+      "title": "Launch day", "note": "",
+      "steps": [
+        { "label": "Go / no-go call", "sub": "", "state": "todo", "source": "issue #155" },
+        { "label": "Release to 100%", "sub": "", "state": "todo", "source": "issue #156" },
+        { "label": "Announce", "sub": "", "state": "todo", "source": "issue #157" },
+        { "label": "Watch the first 24 h", "sub": "", "state": "todo", "source": "issue #158" }
+      ] }
+  ],
+  "edges": [
+    { "from": "I1", "to": "I2", "kind": "dep", "why": "the CDN fronts the staging env" },
+    { "from": "A1", "to": "W2", "kind": "dep", "why": "web login uses the new token format" },
+    { "from": "W1", "to": "W2", "kind": "dep", "why": "login screens use the new design tokens" },
+    { "from": "A2", "to": "M3", "kind": "dep", "why": "offline sync reads the v2 schema" },
+    { "from": "M1", "to": "M3", "kind": "dep", "why": "offline sync lives in the new shell" },
+    { "from": "I2", "to": "A3", "kind": "dep", "why": "limits are enforced at the CDN edge" },
+    { "from": "A3", "to": "A4", "kind": "dep", "why": "the push API shares the new limiter" },
+    { "from": "A4", "to": "M4", "kind": "dep", "why": "the app registers devices with the push API" },
+    { "from": "A4", "to": "W4", "kind": "dep", "why": "notification settings call the push API" },
+    { "from": "P1", "to": "P2", "kind": "dep", "why": "the checkout API needs the sandbox keys" },
+    { "from": "P2", "to": "P3", "kind": "dep", "why": "3-D Secure wraps the checkout API" },
+    { "from": "P2", "to": "W3", "kind": "dep", "why": "the checkout page calls the checkout API" },
+    { "from": "W2", "to": "W3", "kind": "dep", "why": "checkout needs a signed-in user" },
+    { "from": "W3", "to": "W5", "kind": "dep", "why": "the beta includes checkout" },
+    { "from": "I3", "to": "I4", "kind": "dep", "why": "the rig deploys through the pipeline" },
+    { "from": "I4", "to": "Q3", "kind": "dep", "why": "the load test runs on the rig" },
+    { "from": "A3", "to": "Q3", "kind": "dep", "why": "the load test checks the new limits" },
+    { "from": "Q1", "to": "Q2", "kind": "dep", "why": "the suite follows the test plan" },
+    { "from": "Q2", "to": "Q3", "kind": "queue", "why": "one staging env: the regression run goes first" },
+    { "from": "M4", "to": "M5", "kind": "dep", "why": "the store build includes push opt-in" },
+    { "from": "I3", "to": "M5", "kind": "dep", "why": "the store build is cut by the pipeline" },
+    { "from": "P3", "to": "P5", "kind": "dep", "why": "the live charge goes through 3-D Secure" },
+    { "from": "W3", "to": "P5", "kind": "dep", "why": "the live charge is made on the real checkout page" },
+    { "from": "P4", "to": "P5", "kind": "queue", "why": "one payments reviewer: refunds review goes first" },
+    { "from": "Q2", "to": "Q4", "kind": "dep", "why": "the candidate needs the full suite" },
+    { "from": "Q3", "to": "Q4", "kind": "dep", "why": "the candidate needs the load test passed" },
+    { "from": "Q3", "to": "I5", "kind": "dep", "why": "the scale-up is sized from the load test" },
+    { "from": "M5", "to": "L3", "kind": "dep", "why": "the stores need the signed build" },
+    { "from": "Q4", "to": "L3", "kind": "dep", "why": "no submission without QA sign-off" },
+    { "from": "L2", "to": "L3", "kind": "dep", "why": "the listing is part of the submission" },
+    { "from": "L3", "to": "L4", "kind": "dep", "why": "launch follows store approval" },
+    { "from": "I5", "to": "L4", "kind": "dep", "why": "production must be scaled before launch" },
+    { "from": "P5", "to": "L4", "kind": "dep", "why": "payments must be live on launch day" },
+    { "from": "W5", "to": "L4", "kind": "dep", "why": "web goes to 100% on launch day" }
+  ],
+  "asks": [
+    { "code": "L2", "title": "Approve the store listing copy", "detail": "Copy, 6 screenshots per store and the legal read are done. Your OK lets the Launch team lock the listing for submission." },
+    { "code": "I5", "title": "Approve the production scale-up budget (+12% for 6 weeks)", "detail": "The budget only: the scale-up itself runs after the load test sizes it." },
+    { "code": "", "title": "Pick the launch weekday: Tuesday or Thursday", "detail": "Both fit the estimates; Thursday leaves one spare day after the store review." }
+  ],
+  "moving": [
+    { "state": "you", "code": "L2", "title": "Approve the store listing copy", "owners": ["sample-launch-team"], "text": "Copy, screenshots and the legal read are done (log 03-01 10:20).", "next": "your OK, then the Launch team locks the listing." },
+    { "state": "you", "code": "I5", "title": "Approve the production scale-up budget (+12% for 6 weeks)", "owners": ["infra"], "text": "Sizing method agreed 02-27; nothing in production changes before the load test.", "next": "your OK; the scale-up itself runs after Q3." },
+    { "state": "block", "code": "W2", "title": "Passkey option stopped on one older browser version", "owners": ["web"], "text": "Password login works everywhere; passkeys fail on one browser version (team note 11:05).", "next": "the Web team tests a fallback today; no decision needed yet." },
+    { "state": "now", "code": "A3", "title": "Rate limits rolling out on staging", "owners": ["api"], "text": "Limiter, edge config and dashboards merged; 10% of staging users since 13:40 UTC.", "next": "100% of staging, then the load check with QA." },
+    { "state": "now", "code": "I3", "title": "Release pipeline: store upload job", "owners": ["infra"], "text": "Build, signing and version stamping work; upload run #12 is in progress.", "next": "rollback drill." },
+    { "state": "now", "code": "P3", "title": "3-D Secure: test-card matrix", "owners": ["pay", "qa"], "text": "4 of 7 steps done; the 12-card matrix is running (run #57).", "next": "failure copy, then review with the Payments lead." },
+    { "state": "now", "code": "M3", "title": "Offline sync: background sync", "owners": ["mobile"], "text": "Local store, sync queue and conflict screen merged.", "next": "battery check on the 9-device matrix." },
+    { "state": "done", "code": "P2", "title": "Checkout API contract tests: 22 of 22 passed", "owners": ["pay"], "text": "Run 2025-02-28 green; the API is frozen for 2.0.", "next": "3-D Secure (P3) and the checkout page (W3) build on it." }
+  ],
+  "eta": [
+    { "code": "A3", "item": "Rate limits live on staging", "eta": "est. 03-06..07", "gate": "load check with QA", "confidence": "medium", "speedup": "run the load check on the current rig instead of waiting for I4" },
+    { "code": "W2", "item": "Login v2 behind a flag", "eta": "est. 03-07..10", "gate": "passkey fallback (Web team)", "confidence": "low", "speedup": "ship passwords first; passkeys follow when the fallback passes" },
+    { "code": "W3", "item": "Checkout page", "eta": "est. 03-14..18", "gate": "W2 + P2", "confidence": "low", "speedup": "start the card form now against the frozen API" },
+    { "code": "M3", "item": "Offline sync", "eta": "est. 03-07..10", "gate": "battery check", "confidence": "medium", "speedup": "run the battery check overnight on 3 devices first" },
+    { "code": "P2", "item": "Checkout API", "eta": "DONE 02-28 17:30", "gate": "", "confidence": "done", "speedup": "" },
+    { "code": "P3", "item": "3-D Secure flow", "eta": "est. 03-06..07", "gate": "test-card matrix", "confidence": "medium", "speedup": "" },
+    { "code": "P5", "item": "First live charge", "eta": "est. 03-19..21", "gate": "P3 + W3, then your OK on the day", "confidence": "low", "speedup": "request live keys now (step 1 touches nothing)" },
+    { "code": "Q4", "item": "Release candidate sign-off", "eta": "est. 03-20..24", "gate": "Q2 + Q3", "confidence": "low", "speedup": "split the regression pass across two testers" },
+    { "code": "I5", "item": "Production scale-up", "eta": "est. 03-18..19", "gate": "your OK on the budget, then the load test (Q3)", "confidence": "low", "speedup": "an OK today removes the only open approval on this path" },
+    { "code": "L4", "item": "Launch day", "eta": "est. 03-27..31 (low)", "gate": "store review (L3) + I5 + P5", "confidence": "low", "speedup": "pick the weekday now so the announcement can be scheduled" }
+  ]
+}
+</script>
+
+<script>
+(function () {
+  'use strict';
+
+  /* Map geometry (viewBox units). See the design notes in SKILL.md. */
+  const G = { LEFT: 210, CW: 106, LH: 156, TOP: 30, DOTY: 32, GUT: 30 };
+  const RING_C = 2 * Math.PI * 15;
+  const STATES = ['ok', 'now', 'you', 'block'];
+  const STATE_WORD = { ok: 'done', now: 'moving now', you: 'needs your OK', block: 'stopped', next: 'next', descoped: 'descoped' };
+  const STATE_PILL = { ok: 'done', now: 'move', you: 'you', block: 'block', next: 'idle' };
+  const STEP_WORD = { done: 'done', now: 'in progress', todo: 'to do', you: 'needs your OK' };
+  const MOVING_CHIP = {
+    done: ['done', 'done'], now: ['move', 'moving'], you: ['you', 'needs you'],
+    block: ['block', 'stopped'], red: ['block', 'stopped'], wait: ['idle', 'next'], next: ['idle', 'next']
+  };
+  const TONE = { done: 'grn', move: 'blu', you: 'amb', block: 'red' };
+
+  let D = null;
+  let lanes = [];
+  const nodes = [];
+  const byCode = {};
+  const laneOf = {};
+  const owners = {};
+  const edges = [];
+  const waits = {};
+  const unblocks = {};
+  const warns = [];
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const r1 = (n) => Math.round(n * 10) / 10;
+  const lines = (s) => String(s || '').split('|').map((x) => x.trim()).filter(Boolean);
+  const doneOf = (n) => (n.steps || []).filter((s) => s.state === 'done').length;
+  const ownerName = (id) => (owners[id] ? owners[id].name : (id || ''));
+  const nodeOwner = (n) => n.owner || n._L.owner || '';
+  const warn = (m) => warns.push(m);
+  const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const T = (l) => G.TOP + l * G.LH;
+  const X = (c) => G.LEFT + G.CW / 2 + c * G.CW;
+  const codeLink = (c) => `<a href="#${esc(c)}" data-code="${esc(c)}">${esc(c)}</a>`;
+  const nameOf = (n) => lines(n.label).join(' ') || n.title || n.code;
+  const live = (list) => list.filter((n) => !n.descoped);
+  const wordOf = (n) => STATE_WORD[n.descoped ? 'descoped' : n._st];
+
+  /* ---------- data ---------- */
+  function load() {
+    const raw = $('cockpit-data').textContent;
+    try {
+      D = JSON.parse(raw);
+    } catch (err) {
+      document.querySelector('.wrap').insertAdjacentHTML('afterbegin',
+        '<section class="err">The cockpit data block is not valid JSON: ' + esc(err.message) + '</section>');
+      throw err;
+    }
+    D.milestone = D.milestone || {};
+    lanes = D.lanes || [];
+    lanes.forEach((L, i) => { L._i = i; L._nodes = []; laneOf[L.code] = L; });
+    (D.owners || []).forEach((o) => { owners[o.id] = o; });
+    (D.nodes || []).forEach((n) => {
+      if (byCode[n.code]) { warn('duplicate node code ' + n.code); return; }
+      const L = laneOf[n.lane];
+      if (!L) { warn('node ' + n.code + ' names an unknown lane ' + n.lane); return; }
+      n._L = L;
+      n._st = !n.descoped && STATES.indexOf(n.state) >= 0 ? n.state : 'next';
+      n.col = Number(n.col) || 0;
+      byCode[n.code] = n;
+      L._nodes.push(n);
+    });
+    lanes.forEach((L) => {
+      L._nodes.sort((a, b) => a.col - b.col);
+      const seen = {};
+      L._nodes.forEach((n) => {
+        if (seen[n.col]) warn('lane ' + L.code + ': ' + seen[n.col] + ' and ' + n.code + ' share column ' + n.col);
+        seen[n.col] = n.code;
+        nodes.push(n);
+      });
+    });
+    (D.edges || []).forEach((e) => {
+      const s = byCode[e.from];
+      const t = byCode[e.to];
+      if (!s || !t) { warn('edge ' + e.from + ' -> ' + e.to + ' names an unknown node'); return; }
+      if (t.col <= s.col) warn('edge ' + e.from + ' -> ' + e.to + ' does not point right (columns are dependency order)');
+      const q = e.kind === 'queue';
+      edges.push({ from: e.from, to: e.to, why: e.why || '', q: q, s: s, t: t });
+      (waits[e.to] = waits[e.to] || []).push([e.from, q]);
+      (unblocks[e.from] = unblocks[e.from] || []).push([e.to, q]);
+    });
+  }
+
+  function askList() {
+    const out = [];
+    const covered = {};
+    (D.asks || []).forEach((a) => { out.push(a); if (a.code) covered[a.code] = true; });
+    nodes.forEach((n) => {
+      if (n._st === 'you' && !covered[n.code]) out.push({ code: n.code, title: n.title || nameOf(n), detail: n.note || '' });
+    });
+    return out;
+  }
+
+  /* ---------- header, gauges, asks ---------- */
+  function renderHeader() {
+    const m = D.milestone;
+    document.title = (m.title || 'Milestone') + ' · cockpit';
+    $('hdr').innerHTML =
+      '<div><h1><small>' + esc(m.kicker || 'Milestone cockpit') + '</small>' + esc(m.title) + '</h1>' +
+      (m.subtitle ? '<p class="sub">' + esc(m.subtitle) + '</p>' : '') + '</div>' +
+      '<div class="stamp"><div>as of ' + esc(m.asOf) + '</div>' +
+      '<div>prepared by ' + esc(m.preparedBy) + '</div>' +
+      (m.sources ? '<div>sources: ' + esc(m.sources) + '</div>' : '') +
+      '<button type="button" class="themebtn" data-action="theme">Theme: auto</button></div>';
+  }
+
+  function autoGauge(g) {
+    if (g.auto === 'steps-done') {
+      let d = 0; let t = 0;
+      live(nodes).forEach((n) => { d += doneOf(n); t += (n.steps || []).length; });
+      return { value: d, max: t, tone: 'done' };
+    }
+    if (g.auto === 'nodes-done') {
+      return { value: nodes.filter((n) => n._st === 'ok').length, max: live(nodes).length, tone: 'done' };
+    }
+    if (g.auto === 'needs-ok') { const v = askList().length; return { value: v, tone: v ? 'you' : '' }; }
+    if (g.auto === 'moving') return { value: nodes.filter((n) => n._st === 'now').length, tone: 'move' };
+    if (g.auto === 'stopped') { const v = nodes.filter((n) => n._st === 'block').length; return { value: v, tone: v ? 'block' : '' }; }
+    warn('gauge "' + g.label + '" has an unknown auto value ' + g.auto);
+    return {};
+  }
+
+  function renderGauges() {
+    $('gauges').innerHTML = (D.gauges || []).map((g0) => {
+      const g = g0.auto ? Object.assign({}, g0, autoGauge(g0), g0.tone ? { tone: g0.tone } : {}) : g0;
+      const v = g.max != null && g.max !== '' ? g.value + ' / ' + g.max : g.value;
+      return '<div class="g ' + (TONE[g.tone] || '') + '"><b>' + esc(v) + '</b><span>' + esc(g.label) + '</span>' +
+        (g.note ? '<small>' + esc(g.note) + '</small>' : '') + '</div>';
+    }).join('');
+  }
+
+  function renderAsks() {
+    const list = askList();
+    $('asks').hidden = list.length === 0;
+    $('askgrid').innerHTML = list.map((a) => {
+      const inner = (a.code ? '<span class="c">' + esc(a.code) + '</span>' : '') + '<b>' + esc(a.title) + '</b>' +
+        (a.detail ? '<p>' + esc(a.detail) + '</p>' : '');
+      return a.code && byCode[a.code]
+        ? '<a class="ask" href="#' + esc(a.code) + '" data-code="' + esc(a.code) + '">' + inner + '</a>'
+        : '<div class="ask">' + inner + '</div>';
+    }).join('');
+  }
+
+  /* ---------- map ---------- */
+  function marker(k, size) {
+    return '<marker id="mk-' + k + '" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="' + size +
+      '" markerHeight="' + size + '" markerUnits="userSpaceOnUse" orient="auto"><path class="mkp ' + k +
+      '" d="M0,1 L10,5 L0,9 z"/></marker>';
+  }
+
+  function pathD(pts) {
+    const p = [];
+    pts.forEach((q) => {
+      const l = p[p.length - 1];
+      if (!l || Math.abs(l[0] - q[0]) > 0.01 || Math.abs(l[1] - q[1]) > 0.01) p.push(q);
+    });
+    const r = [p[0]];
+    for (let i = 1; i < p.length - 1; i++) {
+      const a = r[r.length - 1]; const b = p[i]; const c = p[i + 1];
+      const straight = (Math.abs(a[0] - b[0]) < 0.01 && Math.abs(b[0] - c[0]) < 0.01) ||
+        (Math.abs(a[1] - b[1]) < 0.01 && Math.abs(b[1] - c[1]) < 0.01);
+      if (!straight) r.push(b);
+    }
+    if (p.length > 1) r.push(p[p.length - 1]);
+    let d = 'M' + r1(r[0][0]) + ',' + r1(r[0][1]);
+    for (let i = 1; i < r.length; i++) {
+      const b = r[i];
+      if (i < r.length - 1) {
+        const a = r[i - 1]; const c = r[i + 1];
+        const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const l2 = Math.hypot(c[0] - b[0], c[1] - b[1]);
+        const rad = Math.min(7, l1 / 2, l2 / 2);
+        const p1 = [b[0] + (a[0] - b[0]) / l1 * rad, b[1] + (a[1] - b[1]) / l1 * rad];
+        const p2 = [b[0] + (c[0] - b[0]) / l2 * rad, b[1] + (c[1] - b[1]) / l2 * rad];
+        d += ' L' + r1(p1[0]) + ',' + r1(p1[1]) + ' Q' + r1(b[0]) + ',' + r1(b[1]) + ' ' + r1(p2[0]) + ',' + r1(p2[1]);
+      } else {
+        d += ' L' + r1(b[0]) + ',' + r1(b[1]);
+      }
+    }
+    return d;
+  }
+
+  /* Arrows travel only in lane gutters (horizontal) and column channels (vertical). */
+  function routeEdges() {
+    const { LEFT, CW, LH, DOTY, GUT, TOP } = G;
+    const gTop = (g) => (g < 0 ? TOP - GUT : T(g) + LH - GUT);
+    const gut = {};
+    const chan = {};
+    const GT = [0, 1, 2, 3, 4, 5];
+    const CT = [0, 4, -4, 8, -8];
+    function take(store, key, a, b, tracks, pad) {
+      const list = store[key] || (store[key] = []);
+      const lo = Math.min(a, b); const hi = Math.max(a, b);
+      let k = tracks.find((tr) => !list.some((o) => o.k === tr && o.lo < hi + pad && o.hi > lo - pad));
+      if (k === undefined) k = tracks[tracks.length - 1];
+      list.push({ k: k, lo: lo, hi: hi });
+      return k;
+    }
+    const span = (e) => Math.abs(e.s._L._i - e.t._L._i);
+    const order = edges.slice().sort((p, q) => (Number(p.q) - Number(q.q)) || (span(p) - span(q)));
+    return order.map((e) => {
+      const ls = e.s._L._i; const lt = e.t._L._i;
+      const sx = X(e.s.col); const tx = X(e.t.col);
+      const sy = gTop(ls);
+      const end = T(lt) + DOTY - 17;
+      const tg = lt - 1;
+      let pts;
+      if (tg === ls) {
+        const gy = sy + 5 + 4 * take(gut, ls, sx, tx, GT, 10);
+        pts = [[sx, sy], [sx, gy], [tx, gy], [tx, end]];
+      } else {
+        const bx = e.s.col <= e.t.col ? LEFT + e.t.col * CW : LEFT + (e.t.col + 1) * CW;
+        const gy = sy + 5 + 4 * take(gut, ls, sx, bx, GT, 10);
+        const tgy = gTop(tg) + 5 + 4 * take(gut, tg, bx, tx, GT, 10);
+        const cx = bx + take(chan, bx, gy, tgy, CT, 4);
+        pts = [[sx, sy], [sx, gy], [cx, gy], [cx, tgy], [tx, tgy], [tx, end]];
+      }
+      const kind = e.q ? 'queue' : (e.s._st === 'ok' ? 'met' : 'dep');
+      const tip = e.from + ' → ' + e.to + ': ' + e.why + (e.q ? ' (queue order, not a dependency)' : '') +
+        (kind === 'met' ? ' (already met)' : '');
+      const da = ' data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '"';
+      return '<path class="edge ' + kind + '"' + da + ' d="' + pathD(pts) + '" marker-end="url(#mk-' + kind + ')"><title>' +
+        esc(tip) + '</title></path><circle class="port ' + kind + '"' + da + ' cx="' + r1(sx) + '" cy="' + r1(sy) + '" r="3"/>';
+    });
+  }
+
+  function laneSvg(L, l) {
+    const { LEFT } = G;
+    const t = T(l);
+    const ok = L._nodes.filter((n) => n._st === 'ok').length;
+    const tot = L._nodes.length;
+    const cnt = live(L._nodes).length;
+    const bw = LEFT - 34;
+    if ((L.sub || '').length * 5.7 > LEFT - 20) warn('lane ' + L.code + ' sub is too long: ' + L.sub);
+    let s = '<g class="lanelbl"><title>' + esc(L.code + ' ' + L.name + ' · owner: ' + ownerName(L.owner)) + '</title>' +
+      '<text x="14" y="' + (t + 28) + '"><tspan class="lcode">' + esc(L.code) + '</tspan><tspan class="lname" dx="8">' + esc(L.name) + '</tspan></text>' +
+      '<text class="lsub" x="14" y="' + (t + 45) + '">' + esc(L.sub) + '</text>' +
+      '<rect class="ltrack" x="14" y="' + (t + 54) + '" width="' + bw + '" height="6" rx="3"/>' +
+      (ok ? '<rect class="lfill" x="14" y="' + (t + 54) + '" width="' + r1(bw * ok / Math.max(cnt, 1)) + '" height="6" rx="3"/>' : '') +
+      '<text class="lcount" x="14" y="' + (t + 75) + '">' + ok + ' of ' + cnt + ' done</text>';
+    (L.eta || []).slice(0, 4).forEach((e, i) => {
+      if (e.length * 6 + 14 > LEFT - 8) warn('lane ' + L.code + ' ETA line is too long: ' + e);
+      s += '<text class="leta' + (e.indexOf('✓') >= 0 ? ' ok' : '') + '" x="14" y="' + (t + 93 + 14 * i) + '">' + esc(e) + '</text>';
+    });
+    s += '</g>';
+    if (tot) {
+      const cy = t + G.DOTY;
+      const x0 = X(L._nodes[0].col);
+      const x1 = X(L._nodes[tot - 1].col);
+      s += '<line class="track" x1="' + x0 + '" y1="' + cy + '" x2="' + x1 + '" y2="' + cy + '"/>';
+      let lastOk = -1;
+      L._nodes.forEach((n, i) => { if (n._st === 'ok') lastOk = i; });
+      if (lastOk > 0) s += '<line class="track ok" x1="' + x0 + '" y1="' + cy + '" x2="' + X(L._nodes[lastOk].col) + '" y2="' + cy + '"/>';
+    }
+    return s;
+  }
+
+  function nodeSvg(n) {
+    const { CW, LH, GUT, DOTY } = G;
+    const t = T(n._L._i);
+    const x = X(n.col);
+    const cy = t + DOTY;
+    const st = n._st;
+    const N = (n.steps || []).length;
+    const d = doneOf(n);
+    const lab = lines(n.label);
+    const sm = lines(n.small);
+    lab.forEach((w) => { if (w.length * 6.6 > CW - 8) warn(n.code + ' label line is too long: ' + w); });
+    sm.forEach((w) => { if (w.length * 5.9 > CW - 8) warn(n.code + ' small line is too long: ' + w); });
+    let s = '<g class="hit ' + st + (n.descoped ? ' descoped' : '') + '" data-code="' + esc(n.code) + '" role="button" tabindex="0" aria-label="' +
+      esc(n.code + ' ' + nameOf(n) + ': ' + wordOf(n) + ', show details') + '">' +
+      '<title>' + esc(n.code + ' ' + (n.title || nameOf(n)) + ' · ' + wordOf(n)) + '</title>' +
+      '<rect class="hb" x="' + (x - CW / 2 + 3) + '" y="' + (t + 6) + '" width="' + (CW - 6) + '" height="' + (LH - GUT - 8) + '" rx="7"/>';
+    if (st === 'you' || st === 'block') {
+      s += '<rect class="' + (st === 'you' ? 'youbg' : 'redbg') + '" x="' + (x - CW / 2 + 6) + '" y="' + (t + 9) +
+        '" width="' + (CW - 12) + '" height="' + (LH - GUT - 14) + '" rx="5"/>';
+    }
+    s += '<circle class="rbg" cx="' + x + '" cy="' + cy + '" r="15"/>';
+    if (st !== 'ok' && N && d) {
+      s += '<circle class="arcp" cx="' + x + '" cy="' + cy + '" r="15" stroke-dasharray="' + r1(RING_C * d / N) + ' ' + r1(RING_C) +
+        '" transform="rotate(-90 ' + x + ' ' + cy + ')"/>';
+    }
+    let glyph; let big = false;
+    if (st === 'ok') { glyph = '✓'; big = true; } else if (st === 'block') { glyph = '!'; big = true; } else glyph = N ? d + '/' + N : '…';
+    s += '<text class="glyph' + (big ? ' big' : '') + (glyph.length > 3 ? ' long' : '') + '" x="' + x + '" y="' + (cy + (big ? 4.5 : 3.4)) + '">' + esc(glyph) + '</text>';
+    s += '<text class="ncode" x="' + (x - 19) + '" y="' + (cy - 12) + '">' + esc(n.code) + '</text>';
+    s += '<text class="nlabel" x="' + x + '" y="' + (t + 62) + '">' +
+      lab.map((w, i) => '<tspan x="' + x + '" dy="' + (i ? 13 : 0) + '">' + esc(w) + '</tspan>').join('') + '</text>';
+    if (sm.length) {
+      const y0 = t + 62 + 13 * Math.max(lab.length - 1, 0) + 13;
+      s += '<text class="nsmall" x="' + x + '" y="' + y0 + '">' +
+        sm.map((w, i) => '<tspan x="' + x + '" dy="' + (i ? 11.5 : 0) + '">' + esc(w) + '</tspan>').join('') + '</text>';
+    }
+    return s + '</g>';
+  }
+
+  function stepperHtml() {
+    return lanes.map((L) => {
+      const ok = L._nodes.filter((n) => n._st === 'ok').length;
+      return '<div class="lane"><div class="lhead"><div><b>' + esc(L.code + ' · ' + L.name) + '</b>' +
+        '<span class="lsubn">' + esc(L.sub) + '</span><span class="lown">' + esc(ownerName(L.owner)) + '</span>' +
+        (L.eta || []).map((e) => '<span class="letan' + (e.indexOf('✓') >= 0 ? ' ok' : '') + '">' + esc(e) + '</span>').join('') +
+        '</div><div class="pct">' + ok + '/' + live(L._nodes).length + '<small>done</small></div></div><div class="ntrack">' +
+        L._nodes.map((n) => {
+          const N = (n.steps || []).length;
+          const meta = [wordOf(n), N ? doneOf(n) + '/' + N + ' steps' : ''].concat(lines(n.small)).filter(Boolean).join(' · ');
+          return '<div class="nd ' + n._st + (n.descoped ? ' descoped' : '') + '" data-code="' + esc(n.code) + '" role="button" tabindex="0" aria-label="' +
+            esc(n.code + ' ' + nameOf(n) + ': ' + wordOf(n) + ', show details') + '"><span class="c">' + esc(n.code) +
+            '</span><span class="t">' + esc(nameOf(n)) + '</span><small>' + esc(meta) + '</small></div>';
+        }).join('') + '</div></div>';
+    }).join('');
+  }
+
+  function renderMap() {
+    const { LEFT, CW, LH, TOP } = G;
+    const maxCol = nodes.reduce((m, n) => Math.max(m, n.col), 0);
+    const NC = maxCol + 1;
+    const W = LEFT + NC * CW + 70;
+    const H = TOP + LH * lanes.length + 8;
+    const o = ['<svg class="mapsvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" style="min-width:' + W +
+      'px" role="group" aria-label="Where we are: ' + lanes.length + ' lanes of steps; arrows show what must finish first">'];
+    o.push('<defs>' + marker('dep', 7) + marker('met', 7) + marker('queue', 6) + marker('in', 7) + marker('out', 7) + '</defs>');
+    lanes.forEach((L, l) => { if (l % 2 === 1) o.push('<rect class="band" x="0" y="' + T(l) + '" width="' + W + '" height="' + LH + '" rx="6"/>'); });
+    for (let c = 0; c <= NC; c++) {
+      const x = LEFT + c * CW;
+      o.push('<line class="cg" x1="' + x + '" y1="' + (TOP - 6) + '" x2="' + x + '" y2="' + (H - 6) + '"/>');
+    }
+    lanes.forEach((L, l) => o.push(laneSvg(L, l)));
+    o.push(routeEdges().join(''));
+    nodes.forEach((n) => o.push(nodeSvg(n)));
+    o.push('</svg>');
+    $('mapscroll').innerHTML = o.join('');
+    $('mapnarrow').innerHTML = stepperHtml();
+  }
+
+  function checkHint() {
+    const box = $('mapscroll');
+    $('scrollhint').classList.toggle('on', box.scrollWidth > box.clientWidth + 1);
+  }
+
+  /* ---------- detail panel ---------- */
+  function arcPath(a0, a1) {
+    const pt = (a) => [130 + 100 * Math.sin(a * Math.PI / 180), 130 - 100 * Math.cos(a * Math.PI / 180)];
+    const p0 = pt(a0); const p1 = pt(a1);
+    return 'M' + r1(p0[0]) + ' ' + r1(p0[1]) + ' A100 100 0 ' + (a1 - a0 > 180 ? 1 : 0) + ' 1 ' + r1(p1[0]) + ' ' + r1(p1[1]);
+  }
+
+  function stepClass(n, s) {
+    const st = ['done', 'now', 'todo'].indexOf(s.state) >= 0 ? s.state : 'todo';
+    return n._st === 'you' && st === 'now' ? 'you' : st;
+  }
+
+  function relButtons(list) {
+    if (!list || !list.length) return '<span>nothing</span>';
+    return list.map((r) => {
+      const m = byCode[r[0]];
+      return '<button type="button" data-goto="' + esc(r[0]) + '">' + esc(r[0] + ' ' + (m ? nameOf(m) : '')) +
+        (r[1] ? ' (queue)' : '') + '</button>';
+    }).join('');
+  }
+
+  function detailHtml(n) {
+    const steps = n.steps || [];
+    const N = steps.length;
+    const d = doneOf(n);
+    const title = n.title || nameOf(n);
+    let ring = '<svg viewBox="0 0 260 260" role="img" aria-label="' + esc(title + ': ' + d + ' / ' + N + ' steps') + '">';
+    if (N) {
+      const seg = 360 / N; const gap = N > 1 ? 2.2 : 0;
+      steps.forEach((s, i) => {
+        const c = stepClass(n, s);
+        const tip = '<title>' + esc((i + 1) + '. ' + s.label + (s.sub ? ' (' + s.sub + ')' : '') + ': ' + STEP_WORD[c]) + '</title>';
+        ring += N === 1
+          ? '<circle class="arc ' + c + '" cx="130" cy="130" r="100">' + tip + '</circle>'
+          : '<path class="arc ' + c + '" d="' + arcPath(i * seg + gap / 2, (i + 1) * seg - gap / 2) + '">' + tip + '</path>';
+      });
+      ring += '<text class="pc" x="130" y="136">' + Math.round(d / N * 100) + '%</text>' +
+        '<text class="pcs" x="130" y="158">' + d + ' / ' + N + ' steps</text>';
+    } else {
+      const whole = { ok: 'done', now: 'now', you: 'you', block: 'block', next: 'todo' }[n._st];
+      const g = { ok: '✓', you: 'you', block: '!', now: '…', next: '…' }[n._st];
+      ring += '<circle class="arc ' + whole + '" cx="130" cy="130" r="100"/><text class="pc" x="130" y="136">' + esc(g) +
+        '</text><text class="pcs" x="130" y="158">' + esc(wordOf(n)) + '</text>';
+    }
+    ring += '</svg>';
+
+    let body = '';
+    if (N) {
+      body += '<ol class="steps">' + steps.map((s, i) => {
+        const c = stepClass(n, s);
+        const mk = { done: '✓', now: '▶', you: '▶', todo: '○' }[c];
+        const src = D.milestone.showSources !== false && s.source ? ' title="source: ' + esc(s.source) + '"' : '';
+        return '<li class="' + c + '"' + src + '><span class="mk" aria-hidden="true">' + mk + '</span><span class="n">' + (i + 1) +
+          '.</span>' + esc(s.label) + '<span class="vh"> (' + STEP_WORD[c] + ')</span>' + (s.sub ? '<small>' + esc(s.sub) + '</small>' : '') + '</li>';
+      }).join('') + '</ol>';
+    } else {
+      body += '<p class="dmeta">State: <b>' + esc(wordOf(n)) + '</b></p>' +
+        (lines(n.small).length ? '<ul class="facts">' + lines(n.small).map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+        '<p class="note">No step list is recorded for this item, so the ring shows its state; the facts are the ones on the map.</p>';
+    }
+    body += '<div class="rels"><span>Waits on:</span>' + relButtons(waits[n.code]) + '</div>';
+    body += '<div class="rels"><span>Unblocks:</span>' + relButtons(unblocks[n.code]) + '</div>';
+    const ow = owners[nodeOwner(n)];
+    body += '<p class="dmeta">Owner: <b>' + esc(ownerName(nodeOwner(n))) + '</b>' + (ow && ow.role ? ' (' + esc(ow.role) + ')' : '') + '</p>';
+    if (D.milestone.showSources !== false) {
+      const srcs = [];
+      steps.forEach((s) => { if (s.source && srcs.indexOf(s.source) < 0) srcs.push(s.source); });
+      if (srcs.length) body += '<p class="dmeta">Sources: <span class="srcs">' + esc(srcs.join(' · ')) + '</span></p>';
+    }
+    if (n.note) body += '<p class="note">' + esc(n.note) + '</p>';
+
+    return '<h2><span class="dc">' + esc(n.code) + '</span>' + esc(title + ' · ' + n._L.name) +
+      '<span class="pill ' + STATE_PILL[n._st] + '">' + esc(wordOf(n)) + '</span></h2>' +
+      '<p class="hint">Click any dot on the map to see its steps here; its arrows light up (orange = waits on, blue = unblocks).</p>' +
+      '<div class="ringbox">' + ring + '</div><div class="dbody">' + body + '</div>';
+  }
+
+  function show(code, opt) {
+    const n = byCode[code];
+    if (!n) return;
+    document.querySelectorAll('.hit.sel, .nd.sel, .hit.rel').forEach((e) => e.classList.remove('sel', 'rel'));
+    const sc = CSS.escape(code);
+    document.querySelectorAll('.hit[data-code="' + sc + '"], .nd[data-code="' + sc + '"]').forEach((e) => e.classList.add('sel'));
+    const svg = document.querySelector('.mapsvg');
+    if (svg) {
+      svg.classList.add('focus');
+      svg.querySelectorAll('.edge, .port').forEach((e) => {
+        e.classList.remove('hl', 'in', 'out');
+        if (e.getAttribute('data-to') === code) e.classList.add('hl', 'in');
+        else if (e.getAttribute('data-from') === code) e.classList.add('hl', 'out');
+      });
+      (waits[code] || []).concat(unblocks[code] || []).forEach((r) => {
+        const g = svg.querySelector('.hit[data-code="' + CSS.escape(r[0]) + '"]');
+        if (g) g.classList.add('rel');
+      });
+    }
+    $('dtl').innerHTML = detailHtml(n);
+    if (/^(https?|file):$/.test(location.protocol)) history.replaceState(null, '', '#' + encodeURIComponent(code));
+    if (opt && opt.scroll) {
+      const y = $('dtl').getBoundingClientRect().top + window.scrollY - 12;
+      window.scrollTo({ top: y, behavior: reduced() ? 'auto' : 'smooth' });
+    }
+  }
+
+  function defaultCode() {
+    const now = nodes.find((n) => n._st === 'now');
+    return now ? now.code : (nodes[0] ? nodes[0].code : '');
+  }
+
+  function hashCode() {
+    const c = decodeURIComponent(location.hash.slice(1));
+    return byCode[c] ? c : '';
+  }
+
+  /* ---------- moving now, owners, ETA, footer ---------- */
+  function renderMoving() {
+    const rows = D.moving || [];
+    $('moving').innerHTML = '<h2 id="h-moving">Moving now <span class="asof">(as of ' + esc(D.milestone.asOf) + ')</span></h2>' +
+      rows.map((r) => {
+        const chip = MOVING_CHIP[r.state] || MOVING_CHIP.now;
+        const own = (Array.isArray(r.owners) ? r.owners : [r.owners]).filter(Boolean).map(ownerName).join(', ');
+        const title = r.code && byCode[r.code]
+          ? '<a href="#' + esc(r.code) + '" data-code="' + esc(r.code) + '">' + esc(r.title) + '</a>' : esc(r.title);
+        return '<div class="mv"><span class="chip ' + chip[0] + '">' + chip[1] + '</span><div><b>' + title + '</b>' +
+          (own ? '<span class="own">' + esc(own) + '</span>' : '') + (r.text ? '<p>' + esc(r.text) + '</p>' : '') +
+          (r.next ? '<p class="nx">' + esc(r.next) + '</p>' : '') + '</div></div>';
+      }).join('');
+  }
+
+  function renderOwners() {
+    const list = D.owners || [];
+    if (!list.length) { $('owners').hidden = true; return; }
+    const rows = list.map((o) => {
+      const own = live(nodes).filter((n) => nodeOwner(n) === o.id);
+      let d = 0; let t = 0;
+      own.forEach((n) => { d += doneOf(n); t += (n.steps || []).length; });
+      const ls = lanes.filter((L) => L.owner === o.id).map((L) => L.code + ' ' + L.name).join(', ');
+      const now = own.filter((n) => n._st === 'now').map((n) => codeLink(n.code)).join('');
+      const you = own.filter((n) => n._st === 'you').map((n) => codeLink(n.code)).join('');
+      return '<tr><td><b>' + esc(o.name) + '</b></td><td>' + esc(o.role || '') + '</td><td>' + esc(ls || '-') + '</td><td class="n">' +
+        d + ' / ' + t + '</td><td class="codes">' + (now || '-') + '</td><td class="codes">' + (you || '-') + '</td></tr>';
+    }).join('');
+    $('owners').innerHTML = '<h2 id="h-owners">Who is in charge</h2><div class="tscroll"><table><thead><tr><th>Team</th><th>Role</th>' +
+      '<th>Lanes</th><th>Steps done</th><th>Moving now</th><th>Needs your OK</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function etaRank(code) {
+    const n = byCode[code];
+    const m = String(code || '').match(/(\d+)$/);
+    return (n ? n._L._i : 99) * 1000 + (m ? Number(m[1]) : 0);
+  }
+
+  function renderEta() {
+    const rows = (D.eta || []).slice().sort((a, b) => etaRank(a.code) - etaRank(b.code));
+    const hasSpeed = rows.some((r) => r.speedup);
+    const body = rows.map((r) => {
+      const needs = r.needsOk != null ? r.needsOk : /your (ok|yes)/i.test(r.gate || '');
+      if (!/^(est\.|not estimable yet|DONE )/.test(r.eta || '')) warn('ETA ' + r.code + ' is not worded as an estimate: ' + r.eta);
+      return '<tr><td class="code">' + (byCode[r.code] ? codeLink(r.code) : esc(r.code)) + '</td><td>' + esc(r.item) +
+        (needs ? '<span class="ychip">needs your OK</span>' : '') +
+        (r.confidence && r.confidence !== 'done' ? '<span class="conf">confidence: ' + esc(r.confidence) + '</span>' : '') +
+        '</td><td class="n">' + esc(r.eta) + '</td><td>' + esc(r.gate || '-') + '</td>' +
+        (hasSpeed ? '<td>' + esc(r.speedup || '') + '</td>' : '') + '</tr>';
+    }).join('');
+    $('etas').innerHTML = '<h2 id="h-etas">ETA and speed plan, item by item <span class="asof">(estimates)</span></h2>' +
+      '<p class="intro">Every ETA is an estimate from the lanes\' own figures, checked by a second reader who lengthened anything optimistic. ' +
+      '"Not estimable yet" means it waits on an event with no honest time. Items marked "needs your OK" move the moment you answer.</p>' +
+      '<div class="tscroll"><table><thead><tr><th>Step</th><th>Item</th><th>ETA</th><th>Waits on</th>' +
+      (hasSpeed ? '<th>Speed-up plan</th>' : '') + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+  }
+
+  function renderFooter() {
+    const m = D.milestone;
+    $('foot').innerHTML = '<p>' + esc(m.footer || 'Dependency-ordered plan; no dates are schedules. Claims come from the board, the lead\'s log or a team\'s receipt.') +
+      '</p><p>Made with milestone-cockpit-kit. Sample data is fictional until replaced.</p>';
+  }
+
+  /* ---------- events: ONE delegated handler for click and keydown ---------- */
+  function cycleTheme(btn) {
+    const root = document.documentElement;
+    const cur = root.getAttribute('data-theme') || 'auto';
+    const next = { auto: 'dark', dark: 'light', light: 'auto' }[cur];
+    if (next === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', next);
+    btn.textContent = 'Theme: ' + next;
+  }
+
+  function onAct(ev) {
+    if (ev.type === 'keydown' && ev.key !== 'Enter' && ev.key !== ' ') return;
+    const t = ev.target;
+    if (!(t instanceof Element)) return;
+    const th = t.closest('[data-action="theme"]');
+    if (th) { if (ev.type === 'click') cycleTheme(th); return; }
+    const go = t.closest('[data-goto]');
+    if (go) { if (ev.type === 'click') show(go.getAttribute('data-goto'), { scroll: false }); return; }
+    const el = t.closest('[data-code]');
+    if (!el) return;
+    const code = el.getAttribute('data-code');
+    if (el.closest('.mapsvg, .mapnarrow')) {
+      if (ev.type === 'keydown' && ev.key === ' ') ev.preventDefault();
+      show(code, { scroll: true });
+      return;
+    }
+    if (el.tagName === 'A' && ev.type === 'click') {
+      ev.preventDefault();
+      show(code, { scroll: true });
+    }
+  }
+
+  function init() {
+    load();
+    renderHeader();
+    renderGauges();
+    renderAsks();
+    renderMap();
+    renderMoving();
+    renderOwners();
+    renderEta();
+    renderFooter();
+    document.addEventListener('click', onAct);
+    document.addEventListener('keydown', onAct);
+    window.addEventListener('hashchange', () => { const c = hashCode(); if (c) show(c, { scroll: true }); });
+    window.addEventListener('resize', checkHint);
+    window.addEventListener('load', checkHint);
+    const h = hashCode();
+    show(h || defaultCode(), { scroll: Boolean(h) });
+    checkHint();
+    if (warns.length) console.warn('[cockpit] ' + warns.length + ' data warning(s):\n' + warns.join('\n'));
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>
